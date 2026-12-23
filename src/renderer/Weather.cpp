@@ -609,7 +609,7 @@ void RenderOneRainStreak(CVector pos, CVector unused, int intensity, bool scale,
 	RwIm3DVertexSetU(&TempBufferRenderVertices[TempBufferVerticesStored + 3], u + RandomTexX);
 	RwIm3DVertexSetV(&TempBufferRenderVertices[TempBufferVerticesStored + 3], RandomTexY);
 	RwIm3DVertexSetU(&TempBufferRenderVertices[TempBufferVerticesStored + 4], 0.5f * u + RandomTex + RandomTexX);
-	RwIm3DVertexSetV(&TempBufferRenderVertices[TempBufferVerticesStored + 5], 0.5f * v + RandomTexY);
+	RwIm3DVertexSetV(&TempBufferRenderVertices[TempBufferVerticesStored + 4], 0.5f * v + RandomTexY);
 	TempBufferIndicesStored += 12;
 	TempBufferVerticesStored += 5;
 }
@@ -625,6 +625,7 @@ void CWeather::RenderRainStreaks(void)
 		return;
 	TempBufferIndicesStored = 0;
 	TempBufferVerticesStored = 0;
+	static uint32 lastStreakTime;
 	for (int i = 0; i < NUM_RAIN_STREAKS; i++) {
 		if (Streaks[i].timer) {
 			float secondsElapsed = (CTimer::GetTimeInMilliseconds() - Streaks[i].timer) / 1024.0f;
@@ -649,8 +650,10 @@ void CWeather::RenderRainStreaks(void)
 #endif
 			}
 		}
-		else if ((CGeneral::GetRandomNumber() & 0xF00) == 0){
-			// 1/16 probability
+		// One new sheet at a time, evenly over a sheet's life (ms here are 1/1024 s, as above). The old 1/16 chance per
+		// frame started them all together at high FPS, so they also ended together and the rain came in waves.
+		else if (CTimer::GetTimeInMilliseconds() - lastStreakTime >= (uint32)(STREAK_LIFETIME * 1024.0f) / NUM_RAIN_STREAKS){
+			lastStreakTime = CTimer::GetTimeInMilliseconds();
 			Streaks[i].direction = CVector(0.0f, 0.0f, -12.0f);
 			Streaks[i].position = 6.0f * TheCamera.GetForward() + TheCamera.GetPosition() + CVector(-1.8f * Streaks[i].direction.x, -1.8f * Streaks[i].direction.y, 8.0f);
 			if (!CCutsceneMgr::IsRunning()) {
