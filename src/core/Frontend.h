@@ -973,6 +973,7 @@ CONTROLLER_DUALSENSE,
 	// uint8 GetNumberOfMenuOptions();
 #ifdef GAMEPAD_MENU
 	void LoadController(int8 type);
+	void ApplyDetectedControllerType(int8 type);
 	void PrintController(void);
 #endif
 };

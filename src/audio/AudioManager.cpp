@@ -152,6 +152,8 @@ cAudioManager::Service()
 #endif
 		ServiceSoundEffects();
 #ifdef FIX_HIGH_FPS_BUGS
+		// Latch radio buttons every frame: JustDown lasts one render frame, the radio manager runs at 30 Hz
+		MusicManager.LatchRadioInput();
 		{
 			// Run once per audio logical tick, i.e. whenever m_FrameCounter advanced (ServiceSoundEffects), so the
 			// music manager's m_FrameCounter % 4 steps (e.g. stopping the radio when the menu opens) are always hit.
@@ -164,6 +166,7 @@ cAudioManager::Service()
 				lastMusicFrame = m_FrameCounter;
 				lastMusicService = now;
 				MusicManager.Service();
+				MusicManager.ClearLatchedRadioInput();
 			}
 		}
 #else

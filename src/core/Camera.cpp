@@ -648,6 +648,7 @@ CCamera::Process(void)
 		if(LODDistMultiplier > 2.2f) LODDistMultiplier = 2.2f;
 	}else
 		LODDistMultiplier = 1.0f;
+	LODDistMultiplier *= 2.75f; // new
 	GenerationDistMultiplier = LODDistMultiplier;
 	LODDistMultiplier *= CRenderer::ms_lodDistScale;
 

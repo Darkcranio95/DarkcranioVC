@@ -88,4 +88,10 @@ void CloseClip(void);
 }
 #endif                          /* __cplusplus */
 
+#ifdef SONY_HID_PADS
+class CControllerState;
+bool PsGetSonyPadState(RwInt32 n, CControllerState *state);
+const char *PsGetSonyPadName(RwInt32 n);
+#endif
+
 #endif /* (!defined(_PLATFORM_WIN_H)) */

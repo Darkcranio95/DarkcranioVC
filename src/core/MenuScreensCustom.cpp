@@ -79,8 +79,8 @@
 
 #ifndef IMPROVED_MENU_AND_INPUT
 #ifdef FREE_CAM
-	#define FREE_CAM_TOGGLE
-        MENUACTION_CFO_SELECT, "FEC_FRC", {new CCFOSelect((int8 *)&TheCamera.bFreeCam, "Display", "FreeCam", off_on, 2, false)}, 0, 0, MENUALIGN_LEFT,
+	// Off / VC (behaves like the fixed camera when not steered) / SA (original SA-style free camera)
+	#define FREE_CAM_TOGGLE MENUACTION_CFO_DYNAMIC, "FEC_FRC", { new CCFODynamic(nil, nil, nil, FreeCamDraw, FreeCamButtonPress) }, 0, 0, MENUALIGN_LEFT,
 #else
 	#define FREE_CAM_TOGGLE
 #endif
@@ -150,6 +150,33 @@
 
 const char *filterNames[] = { "FEM_NON", "FEM_SIM", "FEM_NRM", "FEM_MOB" };
 const char *off_on[] = { "FEM_OFF", "FEM_ON" };
+
+#ifdef FREE_CAM
+static wchar *
+FreeCamDraw(bool *disabled, bool userHovering)
+{
+	(void)userHovering;
+	*disabled = false;
+	if (!TheCamera.bFreeCam)
+		return TheText.Get("FEM_OFF");
+	static wchar text[8];
+	AsciiToUnicode(TheCamera.bFreeCamSAStyle ? "SA" : "VC", text);
+	return text;
+}
+
+static void
+FreeCamButtonPress(int8 action)
+{
+	if (action != FEOPTION_ACTION_LEFT && action != FEOPTION_ACTION_RIGHT && action != FEOPTION_ACTION_SELECT)
+		return;
+	// cycle Off -> VC -> SA (right/select), reverse with left
+	int state = !TheCamera.bFreeCam ? 0 : (TheCamera.bFreeCamSAStyle ? 2 : 1);
+	state = (state + (action == FEOPTION_ACTION_LEFT ? 2 : 1)) % 3;
+	TheCamera.bFreeCam = state != 0;
+	TheCamera.bFreeCamSAStyle = state == 2;
+	FrontEndMenuManager.SaveSettings();
+}
+#endif
 
 static const int frameLimits[] = {30, 40, 50, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240};
 
@@ -257,6 +284,7 @@ RestoreDefDisplay(int8 action)
 #endif
 #ifdef FREE_CAM
         TheCamera.bFreeCam = true;
+        TheCamera.bFreeCamSAStyle = false;
 #endif
 #ifdef PED_CAR_DENSITY_SLIDERS
         CIniFile::LoadIniFile();
@@ -598,9 +626,19 @@ DetectJoystickDraw(bool *disabled, bool userHovering)
                         cachedButtonNum = 0; // fake too, because xinput bypass CControllerConfig
                 }
         }
-        sprintf(gSelectedJoystickName, "%d",
-                CPad::XInputJoy1); // fake, on xinput we only store gamepad ids(thanks MS) so this is a temp variable to be used below
-        if(CPad::XInputJoy1 == -1)
+	sprintf(gSelectedJoystickName, "%d", CPad::XInputJoy1); // fake, on xinput we only store gamepad ids(thanks MS) so this is a temp variable to be used below
+#ifdef SONY_HID_PADS
+	// no XInput pad in that slot: the game falls back to a PlayStation pad read over HID, show that one
+	if (CPad::XInputJoy1 != -1) {
+		XINPUT_STATE sonyCheck;
+		if (XInputGetState(CPad::XInputJoy1, &sonyCheck) != ERROR_SUCCESS) {
+			const char *sonyName = PsGetSonyPadName(0);
+			if (sonyName)
+				strcpy(gSelectedJoystickName, sonyName);
+		}
+	}
+#endif
+	if (CPad::XInputJoy1 == -1)
 #endif
                 AsciiToUnicode("Not found", selectedJoystickUnicode);
         else

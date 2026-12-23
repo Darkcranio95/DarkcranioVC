@@ -390,10 +390,40 @@ psCameraShowRaster(RwCamera *camera)
 	return;
 }
 
-static bool
-IsFrameReady(int targetFPS)
+// refresh rate of the monitor the game is on (fullscreen: its own; windowed: the primary one), checked once a second
+static int
+GetDisplayRefreshHz(void)
 {
-	const double remaining = FramePacer.RemainingSeconds(glfwGetTime(), targetFPS);
+	static int refreshHz = 0;
+	static double lastCheck = -2.0;
+	const double now = RsFramePacer::CurrentTimeSeconds();
+	if(now - lastCheck > 1.0) {
+		lastCheck = now;
+		GLFWmonitor *monitor = PSGLOBAL(window) ? glfwGetWindowMonitor(PSGLOBAL(window)) : nil;
+		if(monitor == nil) monitor = glfwGetPrimaryMonitor();
+		const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nil;
+		if(mode && mode->refreshRate > 1) refreshHz = mode->refreshRate;
+	}
+	return refreshHz;
+}
+
+// how long the limiter waits before a frame; psCameraShowRaster decides when vsync is on
+static RsFramePacer::Limit
+GetFrameLimit(bool menuActive)
+{
+#ifdef LEGACY_MENU_OPTIONS
+	const bool vsync = FrontEndMenuManager.m_PrefsVsync || FrontEndMenuManager.m_bMenuActive;
+#else
+	const bool vsync = FrontEndMenuManager.m_PrefsFrameLimiter || FrontEndMenuManager.m_bMenuActive;
+#endif
+	return RsFramePacer::GetLimit(FrontEndMenuManager.m_PrefsFrameLimiter, RsGlobal.maxFPS, menuActive, vsync,
+	                              GetDisplayRefreshHz());
+}
+
+static bool
+IsFrameReady(const RsFramePacer::Limit &limit)
+{
+	const double remaining = FramePacer.RemainingSeconds(RsFramePacer::CurrentTimeSeconds(), limit);
 	if(remaining <= 0.0) return true;
 
 	// Windows GLFW truncates its ordinary timeout to whole milliseconds;
@@ -1105,6 +1135,39 @@ UINT GetBestRefreshRate(UINT width, UINT height, UINT depth)
 /*
  *****************************************************************************
  */
+#if defined MULTISAMPLING && defined FIX_BUGS && defined RW_GL3
+// The menu offers up to GL_MAX_SAMPLES, which is the limit for render targets: many drivers (macOS, Mesa, Intel) have no
+// window pixel format with that many samples, so glfwCreateWindow fails. Try a small hidden window with the same
+// context versions librw asks for.
+static bool
+CanCreateMultiSampledWindow(int samples)
+{
+	static const struct { int api, major, minor; } contexts[] = {
+		{ GLFW_OPENGL_API, 3, 3 },
+		{ GLFW_OPENGL_API, 2, 1 },
+		{ GLFW_OPENGL_ES_API, 3, 1 },
+		{ GLFW_OPENGL_ES_API, 2, 0 },
+	};
+	bool ok = false;
+	for (int i = 0; i < ARRAY_SIZE(contexts) && !ok; i++) {
+		glfwDefaultWindowHints();
+		glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+		glfwWindowHint(GLFW_SAMPLES, samples);
+		glfwWindowHint(GLFW_CLIENT_API, contexts[i].api);
+		glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, contexts[i].major);
+		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, contexts[i].minor);
+		GLFWwindow *window = glfwCreateWindow(64, 64, "", nil, nil);
+		if (window) {
+			glfwDestroyWindow(window);
+			ok = true;
+		}
+	}
+	// librw only sets the hints it needs, don't leave it a hidden window
+	glfwDefaultWindowHints();
+	return ok;
+}
+#endif
+
 RwBool
 psSelectDevice()
 {
@@ -1282,6 +1345,14 @@ psSelectDevice()
 #endif
 
 #ifdef MULTISAMPLING
+#if defined FIX_BUGS && defined RW_GL3
+	// librw only sets GLFW_SAMPLES above 1, so turning MSAA off kept the previous window's samples
+	glfwDefaultWindowHints();
+	// librw ignores a failed window creation and the game then crashes with no window: drop to a level the driver can do
+	while (FrontEndMenuManager.m_nPrefsMSAALevel > 0 && !CanCreateMultiSampledWindow(1 << FrontEndMenuManager.m_nPrefsMSAALevel))
+		FrontEndMenuManager.m_nPrefsMSAALevel--;
+	FrontEndMenuManager.m_nDisplayMSAALevel = FrontEndMenuManager.m_nPrefsMSAALevel;
+#endif
 	RwD3D8EngineSetMultiSamplingLevels(1 << FrontEndMenuManager.m_nPrefsMSAALevel);
 #endif
 	return TRUE;
@@ -1384,6 +1455,18 @@ _InputInitialiseMouse(bool exclusive)
 	// Disabled = keep cursor centered and hide
 	lastCursorMode = exclusive ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_HIDDEN;
 	glfwSetInputMode(PSGLOBAL(window), GLFW_CURSOR, lastCursorMode);
+#if defined(FIX_BUGS) && GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 3
+	// Read the mouse movement without the OS pointer acceleration, like DirectInput does in the D3D9 build.
+	// The accelerated pointer made the camera feel floaty. Only works while the cursor is disabled.
+	if(glfwRawMouseMotionSupported())
+		glfwSetInputMode(PSGLOBAL(window), GLFW_RAW_MOUSE_MOTION, exclusive ? GLFW_TRUE : GLFW_FALSE);
+#endif
+#ifdef FIX_BUGS
+	// A disabled cursor is captured by the window. Moving it there doesn't report a cursor enter on
+	// every platform (macOS), so don't wait for one.
+	if(exclusive)
+		PSGLOBAL(cursorIsInWindow) = TRUE;
+#endif
 	return 0;
 }
 
@@ -1433,6 +1516,11 @@ psPostRWinit(void)
 	glfwSetJoystickCallback(joysChangeCB);
 
 	_InputInitialiseJoys();
+#ifdef FIX_BUGS
+	// GLFW only reports changes. On macOS no enter event arrives when the window opens under the
+	// cursor, so mouse input stayed off until the window was minimized and restored.
+	PSGLOBAL(cursorIsInWindow) = glfwGetWindowAttrib(PSGLOBAL(window), GLFW_HOVERED) == GLFW_TRUE;
+#endif
 	_InputInitialiseMouse(false);
 
 #ifdef IMPROVED_VIDEOMODE
@@ -2653,8 +2741,7 @@ main(int argc, char *argv[])
 				}
 
 				case GS_FRONTEND: {
-					if(!IsFrameReady(RsFramePacer::GetTargetFPS(FrontEndMenuManager.m_PrefsFrameLimiter,
-					                                             RsGlobal.maxFPS, true)))
+					if(!IsFrameReady(GetFrameLimit(true)))
 						break;
 					if(!WindowIconified) RsEventHandler(rsFRONTENDIDLE, nil);
 
@@ -2727,10 +2814,11 @@ main(int argc, char *argv[])
 
 				case GS_PLAYING_GAME: {
 					if(RwInitialised) {
-						const int targetFPS = RsFramePacer::GetTargetFPS(FrontEndMenuManager.m_PrefsFrameLimiter,
-						    RsGlobal.maxFPS, FrontEndMenuManager.m_bMenuActive || CGame::IsWindowPauseMenuActive());
-						if(IsFrameReady(targetFPS))
+						const RsFramePacer::Limit limit = GetFrameLimit(FrontEndMenuManager.m_bMenuActive || CGame::IsWindowPauseMenuActive());
+						if(IsFrameReady(limit)) {
 							RsEventHandler(rsIDLE, (void *)TRUE);
+							FramePacer.FrameShown(RsFramePacer::CurrentTimeSeconds());
+						}
 					}
 					break;
 				}

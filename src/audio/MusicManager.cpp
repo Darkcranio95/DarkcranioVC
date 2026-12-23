@@ -397,6 +397,54 @@ cMusicManager::ResetTimers(uint32 time)
 	m_nResetTime = time;
 }
 
+#ifdef FIX_HIGH_FPS_BUGS
+// Radio button presses seen on any render frame since the last 30 Hz Service() (JustDown only lasts one render frame)
+static int32 gLatchedStationPresses = 0;
+static int32 gLatchedWheelPresses = 0;
+static bool8 gLatchedF9 = FALSE;
+#ifdef IMPROVED_MENU_AND_INPUT
+static bool8 gLatchedPadPrev = FALSE;
+#endif
+
+void
+cMusicManager::LatchRadioInput()
+{
+	CPad *pad = CPad::GetPad(0);
+#ifdef IMPROVED_MENU_AND_INPUT
+	const bool wheel = !pad->ArePlayerControlsDisabled() && (pad->GetMouseWheelDownJustDown() || pad->GetMouseWheelUpJustDown());
+	const bool padPrev = !pad->ArePlayerControlsDisabled() && pad->PrevStationJustDown();
+	if (pad->NextStationJustDown() &&
+		(pad->IsAffectedByController || TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_HELICANNON_1STPERSON))
+		gLatchedStationPresses++;
+	else if (wheel || padPrev) {
+		gLatchedWheelPresses++;
+		if (padPrev)
+			gLatchedPadPrev = TRUE;
+	}
+#else
+	if (pad->ChangeStationJustDown())
+		gLatchedStationPresses++;
+	else if (!pad->ArePlayerControlsDisabled() && (pad->GetMouseWheelDownJustDown() || pad->GetMouseWheelUpJustDown()))
+		gLatchedWheelPresses++;
+#endif
+#ifdef GTA_PC
+	if (ControlsManager.GetIsKeyboardKeyJustDown(rsF9))
+		gLatchedF9 = TRUE;
+#endif
+}
+
+void
+cMusicManager::ClearLatchedRadioInput()
+{
+	gLatchedStationPresses = 0;
+	gLatchedWheelPresses = 0;
+	gLatchedF9 = FALSE;
+#ifdef IMPROVED_MENU_AND_INPUT
+	gLatchedPadPrev = FALSE;
+#endif
+}
+#endif
+
 void
 cMusicManager::Service()
 {
@@ -592,8 +640,11 @@ cMusicManager::ServiceGameMode()
 #ifdef GTA_PC
 				if (SampleManager.IsMP3RadioChannelAvailable()
 					&& vehicle->m_nRadioStation < USERTRACK
-					&& ControlsManager.GetIsKeyboardKeyJustDown(rsF9)
-					)
+#ifdef FIX_HIGH_FPS_BUGS
+					&& gLatchedF9)
+#else
+					&& ControlsManager.GetIsKeyboardKeyJustDown(rsF9))
+#endif
 				{
 					if (!UsesPoliceRadio(vehicle) && !UsesTaxiRadio(vehicle)) {
 						gNumRetunePresses = 0;
@@ -607,21 +658,29 @@ cMusicManager::ServiceGameMode()
 					}
 				}
 #endif
-#ifdef IMPROVED_MENU_AND_INPUT
+#ifdef FIX_HIGH_FPS_BUGS
+				if (gLatchedStationPresses > 0)
+#elif defined IMPROVED_MENU_AND_INPUT
 				if (CPad::GetPad(0)->NextStationJustDown() &&
-					(CPad::GetPad(0)->IsAffectedByController || !CPad::GetPad(0)->IsAffectedByController && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_HELICANNON_1STPERSON))
+					(CPad::GetPad(0)->IsAffectedByController || TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_HELICANNON_1STPERSON))
 #else
 				if (CPad::GetPad(0)->ChangeStationJustDown())
 #endif
 				{
 					if (!UsesPoliceRadio(vehicle) && !UsesTaxiRadio(vehicle)) {
+#ifdef FIX_HIGH_FPS_BUGS
+						gNumRetunePresses += gLatchedStationPresses;
+#else
 						gNumRetunePresses++;
+#endif
 						gRetuneCounter = RETUNE_TIME;
 						RadioStaticCounter = 0;
 					}
 				}
 #ifdef RADIO_SCROLL_TO_PREV_STATION
-#ifdef IMPROVED_MENU_AND_INPUT
+#ifdef FIX_HIGH_FPS_BUGS
+			else if(gLatchedWheelPresses > 0) {
+#elif defined IMPROVED_MENU_AND_INPUT
 			else if(!CPad::GetPad(0)->ArePlayerControlsDisabled() && (CPad::GetPad(0)->GetMouseWheelDownJustDown() || CPad::GetPad(0)->GetMouseWheelUpJustDown() || CPad::GetPad(0)->PrevStationJustDown())) {
 #else
 			else if(!CPad::GetPad(0)->ArePlayerControlsDisabled() && (CPad::GetPad(0)->GetMouseWheelDownJustDown() || CPad::GetPad(0)->GetMouseWheelUpJustDown())) {
@@ -632,7 +691,12 @@ cMusicManager::ServiceGameMode()
 																			: scrollNext == rsMOUSEWHEELDOWNBUTTON ? rsMOUSEWHEELUPBUTTON : -1;
 
 #ifdef IMPROVED_MENU_AND_INPUT
-						if(scrollPrev != -1 && !ControlsManager.IsAnyVehicleActionAssignedToMouseKey(scrollPrev) || (CPad::GetPad(0)->IsAffectedByController && CPad::GetPad(0)->PrevStationJustDown())) {
+						if(scrollPrev != -1 && !ControlsManager.IsAnyVehicleActionAssignedToMouseKey(scrollPrev) || (CPad::GetPad(0)->IsAffectedByController &&
+#ifdef FIX_HIGH_FPS_BUGS
+							gLatchedPadPrev)) {
+#else
+							CPad::GetPad(0)->PrevStationJustDown())) {
+#endif
 #else
 						if(scrollPrev != -1 && !ControlsManager.IsAnyVehicleActionAssignedToMouseKey(scrollPrev)) {
 #endif

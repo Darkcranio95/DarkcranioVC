@@ -415,10 +415,45 @@ psCameraShowRaster(RwCamera *camera)
 	return;
 }
 
-static bool
-IsFrameReady(int targetFPS)
+// refresh rate of the monitor the window is on, checked once a second
+static int
+GetDisplayRefreshHz(void)
 {
-	const double remaining = FramePacer.RemainingSeconds(RsFramePacer::CurrentTimeSeconds(), targetFPS);
+	static int refreshHz = 0;
+	static DWORD lastCheck = 0;
+	DWORD now = GetTickCount();
+	if (refreshHz == 0 || now - lastCheck > 1000) {
+		lastCheck = now;
+		MONITORINFOEXA info;
+		info.cbSize = sizeof(info);
+		DEVMODEA mode;
+		mode.dmSize = sizeof(mode);
+		mode.dmDriverExtra = 0;
+		HMONITOR monitor = MonitorFromWindow(PSGLOBAL(window), MONITOR_DEFAULTTOPRIMARY);
+		if (GetMonitorInfoA(monitor, &info) && EnumDisplaySettingsA(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
+		    mode.dmDisplayFrequency > 1)
+			refreshHz = (int)mode.dmDisplayFrequency;
+	}
+	return refreshHz;
+}
+
+// how long the limiter waits before a frame; psCameraShowRaster decides when vsync is on
+static RsFramePacer::Limit
+GetFrameLimit(bool menuActive)
+{
+#ifdef LEGACY_MENU_OPTIONS
+	const bool vsync = FrontEndMenuManager.m_PrefsVsync;
+#else
+	const bool vsync = FrontEndMenuManager.m_PrefsFrameLimiter;
+#endif
+	return RsFramePacer::GetLimit(FrontEndMenuManager.m_PrefsFrameLimiter, RsGlobal.maxFPS, menuActive, vsync,
+	                              GetDisplayRefreshHz());
+}
+
+static bool
+IsFrameReady(const RsFramePacer::Limit &limit)
+{
+	const double remaining = FramePacer.RemainingSeconds(RsFramePacer::CurrentTimeSeconds(), limit);
 	if (remaining <= 0.0)
 		return true;
 
@@ -1872,6 +1907,19 @@ psSelectDevice()
 			}
 		}
 
+#ifdef FIX_BUGS
+		// nothing fits the saved resolution (e.g. an ini from another monitor), use the largest fullscreen mode instead
+		if(bestFsMode < 0){
+			for (GcurSelVM = 0; GcurSelVM < RwEngineGetNumVideoModes(); GcurSelVM++) {
+				RwEngineGetVideoModeInfo(&vm, GcurSelVM);
+				if ((vm.flags & rwVIDEOMODEEXCLUSIVE) && vm.width >= bestWidth && vm.height >= bestHeight){
+					bestWidth = vm.width;
+					bestHeight = vm.height;
+					bestFsMode = GcurSelVM;
+				}
+			}
+		}
+#endif
 		if(bestFsMode < 0){
 			MessageBox(nil, "Cannot find desired video mode", "GTA: Vice City", MB_OK);
 			return FALSE;
@@ -1949,6 +1997,12 @@ psSelectDevice()
 	ApplyWindowPlacement(vm);
 #endif
 #ifdef MULTISAMPLING
+#ifdef FIX_BUGS
+	// creating the device fails with a level it can't do (e.g. from an ini made on another PC)
+	while(FrontEndMenuManager.m_nPrefsMSAALevel > 0 &&
+	      (RwUInt32)(1 << FrontEndMenuManager.m_nPrefsMSAALevel) > RwD3D8EngineGetMaxMultiSamplingLevels())
+		FrontEndMenuManager.m_nPrefsMSAALevel--;
+#endif
 	RwD3D8EngineSetMultiSamplingLevels(1 << FrontEndMenuManager.m_nPrefsMSAALevel);
 #endif
 	return TRUE;
@@ -2424,6 +2478,13 @@ WinMain(HINSTANCE instance,
 	 */
 	if( rsEVENTERROR == RsEventHandler(rsRWINITIALIZE, PSGLOBAL(window)) )
 	{
+#ifdef FIX_BUGS
+		// usually caused by video settings this PC can't use, move them away so the next start uses the defaults
+		MoveFileExA("reVC.ini", "reVC.ini.bak", MOVEFILE_REPLACE_EXISTING);
+		MessageBoxA(nil, "Couldn't start the renderer with the saved video settings.\n\n"
+			"They were moved to reVC.ini.bak, start the game again to use the default settings.",
+			"reVC", MB_OK | MB_ICONERROR);
+#endif
 		DestroyWindow(PSGLOBAL(window));
 
 		RsEventHandler(rsTERMINATE, nil);
@@ -2744,8 +2805,7 @@ WinMain(HINSTANCE instance,
 					
 					case GS_FRONTEND:
 					{
-						if (!IsFrameReady(RsFramePacer::GetTargetFPS(FrontEndMenuManager.m_PrefsFrameLimiter,
-						                                               RsGlobal.maxFPS, true)))
+						if (!IsFrameReady(GetFrameLimit(true)))
 							break;
 
 						GetWindowPlacement(PSGLOBAL(window), &wp);
@@ -2830,10 +2890,11 @@ WinMain(HINSTANCE instance,
 					{
 						if ( RwInitialised )
 						{
-							const int targetFPS = RsFramePacer::GetTargetFPS(FrontEndMenuManager.m_PrefsFrameLimiter,
-							    RsGlobal.maxFPS, FrontEndMenuManager.m_bMenuActive || CGame::IsWindowPauseMenuActive());
-							if (IsFrameReady(targetFPS))
+							const RsFramePacer::Limit limit = GetFrameLimit(FrontEndMenuManager.m_bMenuActive || CGame::IsWindowPauseMenuActive());
+							if(IsFrameReady(limit)) {
 								RsEventHandler(rsIDLE, (void *)TRUE);
+								FramePacer.FrameShown(RsFramePacer::CurrentTimeSeconds());
+							}
 						}
 						break;
 					}
@@ -3152,6 +3213,382 @@ HRESULT CapturePad(RwInt32 padID)
 	
 	return S_OK;
 }
+
+#ifdef SONY_HID_PADS
+// PlayStation controllers (DualShock 4, DualSense, DualSense Edge) read straight from HID, used when no XInput pad is in
+// that slot. DirectInput only understands their basic report: once anything that talks to the controller (Steam,
+// launchers, browsers...) switches it to the extended report, DirectInput sees a connected pad that never moves until
+// it is reconnected. Reading the raw reports handles both modes over USB and Bluetooth, and lets pads be plugged in
+// while the game runs.
+extern "C" {
+#include <hidsdi.h>
+}
+#include <setupapi.h>
+#pragma comment( lib, "hid.lib" )
+#pragma comment( lib, "setupapi.lib" )
+
+#define SONY_VENDOR_ID 0x054C
+#define SONY_PAD_RESCAN_MS 2000
+
+enum { SONYPAD_NONE, SONYPAD_DS4, SONYPAD_DUALSENSE };
+
+struct CSonyHidPad
+{
+	HANDLE handle;
+	int32 type;
+	bool bluetooth;
+	OVERLAPPED overlapped;
+	bool readPending;
+	DWORD reportLength;
+	bool haveState;
+	CControllerState state;
+	char path[512];
+	char mac[16];		// controller's Bluetooth address, the same over USB and Bluetooth
+	uint8 buffer[640];
+};
+
+static CSonyHidPad sonyPads[2];
+static bool sonyPadsInitialised;
+static uint32 sonyNextScanTime;
+
+static int32 SonyPadType(USHORT pid)
+{
+	switch ( pid )
+	{
+	case 0x05C4: case 0x09CC: case 0x0BA0: return SONYPAD_DS4;			// DualShock 4 v1, v2, USB wireless adapter
+	case 0x0CE6: case 0x0DF2: return SONYPAD_DUALSENSE;					// DualSense, DualSense Edge
+	}
+	return SONYPAD_NONE;
+}
+
+static void SonyPadReset(CSonyHidPad &pad)
+{
+	memset(&pad, 0, sizeof(pad));
+	pad.handle = INVALID_HANDLE_VALUE;
+}
+
+static void SonyPadClose(CSonyHidPad &pad)
+{
+	if ( pad.handle != INVALID_HANDLE_VALUE )
+	{
+		CancelIo(pad.handle);
+		CloseHandle(pad.handle);
+	}
+	if ( pad.overlapped.hEvent )
+		CloseHandle(pad.overlapped.hEvent);
+	SonyPadReset(pad);
+}
+
+static void SonyPadGetMac(HANDLE h, int32 type, bool bluetooth, char *mac);
+
+static void SonyPadScan(void)
+{
+	GUID hidGuid;
+	HidD_GetHidGuid(&hidGuid);
+	HDEVINFO info = SetupDiGetClassDevsA(&hidGuid, nil, nil, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+	if ( info == INVALID_HANDLE_VALUE )
+		return;
+
+	SP_DEVICE_INTERFACE_DATA ifData;
+	ifData.cbSize = sizeof(ifData);
+	for ( DWORD i = 0; SetupDiEnumDeviceInterfaces(info, nil, &hidGuid, i, &ifData); i++ )
+	{
+		int32 freeSlot = -1;
+		for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
+			if ( sonyPads[s].handle == INVALID_HANDLE_VALUE ) { freeSlot = s; break; }
+		if ( freeSlot == -1 )
+			break;
+
+		char detailBuf[sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_A) + 512];
+		PSP_DEVICE_INTERFACE_DETAIL_DATA_A detail = (PSP_DEVICE_INTERFACE_DETAIL_DATA_A)detailBuf;
+		detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_A);
+		if ( !SetupDiGetDeviceInterfaceDetailA(info, &ifData, detail, sizeof(detailBuf), nil, nil) )
+			continue;
+
+		bool alreadyOpen = false;
+		for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
+			if ( sonyPads[s].handle != INVALID_HANDLE_VALUE && _stricmp(sonyPads[s].path, detail->DevicePath) == 0 )
+				alreadyOpen = true;
+		if ( alreadyOpen )
+			continue;
+
+		// zero access is enough to read the IDs, also of devices we can't open for reading (keyboards, mice)
+		HANDLE probe = CreateFileA(detail->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nil, OPEN_EXISTING, 0, nil);
+		if ( probe == INVALID_HANDLE_VALUE )
+			continue;
+		HIDD_ATTRIBUTES attr;
+		attr.Size = sizeof(attr);
+		int32 type = SONYPAD_NONE;
+		if ( HidD_GetAttributes(probe, &attr) && attr.VendorID == SONY_VENDOR_ID )
+			type = SonyPadType(attr.ProductID);
+		CloseHandle(probe);
+		if ( type == SONYPAD_NONE )
+			continue;
+
+		HANDLE h = CreateFileA(detail->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nil, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nil);
+		if ( h == INVALID_HANDLE_VALUE )
+			h = CreateFileA(detail->DevicePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nil, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nil);
+		if ( h == INVALID_HANDLE_VALUE )
+			continue;
+
+		DWORD reportLength = 0;
+		PHIDP_PREPARSED_DATA preparsed;
+		if ( HidD_GetPreparsedData(h, &preparsed) )
+	{
+			HIDP_CAPS caps;
+			// only the gamepad/joystick collection, not the audio/vendor ones some pads expose
+			if ( HidP_GetCaps(preparsed, &caps) == HIDP_STATUS_SUCCESS && caps.UsagePage == 0x01 && (caps.Usage == 0x04 || caps.Usage == 0x05) )
+				reportLength = caps.InputReportByteLength;
+			HidD_FreePreparsedData(preparsed);
+		}
+		if ( reportLength < 10 || reportLength > sizeof(sonyPads[0].buffer) )
+		{
+			CloseHandle(h);
+			continue;
+	}
+
+		char mac[16];
+		SonyPadGetMac(h, type, reportLength != 64, mac);
+		bool duplicate = false;
+		for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
+			if ( mac[0] && sonyPads[s].handle != INVALID_HANDLE_VALUE && strcmp(sonyPads[s].mac, mac) == 0 )
+				duplicate = true;
+		if ( duplicate )
+	{
+			// same controller over USB and Bluetooth: one is enough, otherwise it would also drive the second pad
+			CloseHandle(h);
+			continue;
+		}
+
+		CSonyHidPad &pad = sonyPads[freeSlot];
+		SonyPadReset(pad);
+		pad.handle = h;
+		pad.type = type;
+		pad.reportLength = reportLength;
+		pad.bluetooth = reportLength != 64;		// both pads use 64 byte reports over USB, longer ones over Bluetooth
+		pad.overlapped.hEvent = CreateEventA(nil, TRUE, FALSE, nil);
+		strncpy(pad.path, detail->DevicePath, sizeof(pad.path) - 1);
+		strcpy(pad.mac, mac);
+		if ( pad.overlapped.hEvent == nil )
+			SonyPadClose(pad);
+	}
+	SetupDiDestroyDeviceInfoList(info);
+}
+
+// Reads the controller's Bluetooth address as 12 lowercase hex digits, so one controller connected over USB and
+// Bluetooth at the same time is only used once. Over Bluetooth it's the HID serial number; over USB the pads report it
+// in a feature report (DualSense 0x09, DualShock 4 0x12) with the bytes in reverse order.
+static void SonyPadGetMac(HANDLE h, int32 type, bool bluetooth, char *mac)
+{
+	mac[0] = '\0';
+	if ( bluetooth )
+	{
+		wchar_t serial[64];
+		if ( !HidD_GetSerialNumberString(h, serial, sizeof(serial)) )
+			return;
+		int32 n = 0;
+		for ( int32 i = 0; serial[i] && n < 12; i++ )
+		{
+			wchar_t c = serial[i];
+			if ( c >= 'A' && c <= 'F' ) c += 'a' - 'A';
+			if ( (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') )
+				mac[n++] = (char)c;
+		}
+		mac[n] = '\0';
+		if ( n != 12 )
+			mac[0] = '\0';
+	}
+	else
+	{
+		uint8 feature[64];
+		memset(feature, 0, sizeof(feature));
+		feature[0] = type == SONYPAD_DUALSENSE ? 0x09 : 0x12;
+		if ( !HidD_GetFeature(h, feature, type == SONYPAD_DUALSENSE ? 20 : 16) )
+			return;
+		sprintf(mac, "%02x%02x%02x%02x%02x%02x", feature[6], feature[5], feature[4], feature[3], feature[2], feature[1]);
+	}
+}
+
+// Decodes one input report into the pad's state. Field offsets per controller, connection and report mode.
+static bool SonyPadParse(CSonyHidPad &pad, const uint8 *r, DWORD n)
+{
+	int32 lx, ly, rx, ry, l2, r2, b0, b1, b2;
+	if ( n < 12 )
+		return false;
+
+	if ( pad.type == SONYPAD_DUALSENSE && r[0] == 0x31 && pad.bluetooth )
+	{	// Bluetooth extended report
+		lx = r[2]; ly = r[3]; rx = r[4]; ry = r[5]; l2 = r[6]; r2 = r[7]; b0 = r[9]; b1 = r[10]; b2 = r[11];
+		}
+	else if ( pad.type == SONYPAD_DUALSENSE && r[0] == 0x01 && !pad.bluetooth )
+	{	// USB report
+		lx = r[1]; ly = r[2]; rx = r[3]; ry = r[4]; l2 = r[5]; r2 = r[6]; b0 = r[8]; b1 = r[9]; b2 = r[10];
+	}
+	else if ( pad.type == SONYPAD_DS4 && r[0] == 0x11 && pad.bluetooth )
+	{	// Bluetooth extended report
+		lx = r[3]; ly = r[4]; rx = r[5]; ry = r[6]; b0 = r[7]; b1 = r[8]; b2 = r[9]; l2 = r[10]; r2 = r[11];
+	}
+	else if ( r[0] == 0x01 )
+	{	// DualSense Bluetooth basic report, DualShock 4 USB and Bluetooth basic report
+		lx = r[1]; ly = r[2]; rx = r[3]; ry = r[4]; b0 = r[5]; b1 = r[6]; b2 = r[7]; l2 = r[8]; r2 = r[9];
+	}
+	else
+		return false;
+
+	CControllerState &s = pad.state;
+	s.Clear();
+
+	// b0: D-pad hat in the low nibble (0 = up, clockwise, 8 = released), face buttons in the high one
+	int32 hat = b0 & 0x0F;
+	s.DPadUp = (hat == 7 || hat == 0 || hat == 1) ? 255 : 0;
+	s.DPadRight = (hat == 1 || hat == 2 || hat == 3) ? 255 : 0;
+	s.DPadDown = (hat == 3 || hat == 4 || hat == 5) ? 255 : 0;
+	s.DPadLeft = (hat == 5 || hat == 6 || hat == 7) ? 255 : 0;
+	s.Square = (b0 & 0x10) ? 255 : 0;
+	s.Cross = (b0 & 0x20) ? 255 : 0;
+	s.Circle = (b0 & 0x40) ? 255 : 0;
+	s.Triangle = (b0 & 0x80) ? 255 : 0;
+
+	// b1: L1 R1 L2 R2 Share/Create Options L3 R3
+	s.LeftShoulder1 = (b1 & 0x01) ? 255 : 0;
+	s.RightShoulder1 = (b1 & 0x02) ? 255 : 0;
+	s.LeftShoulder2 = Max(l2, (b1 & 0x04) ? 255 : 0);
+	s.RightShoulder2 = Max(r2, (b1 & 0x08) ? 255 : 0);
+	s.Select = (b1 & 0x10) ? 255 : 0;
+#ifdef REGISTER_START_BUTTON
+	s.Start = (b1 & 0x20) ? 255 : 0;
+#endif
+	s.LeftShock = (b1 & 0x40) ? 255 : 0;
+	s.RightShock = (b1 & 0x80) ? 255 : 0;
+	(void)b2;	// PS button, touchpad click: no XInput equivalent
+
+	// sticks are 0..255 with 128 at rest and 0 = up, which already matches the XInput path's up = negative
+	float fLX = Clamp((lx - 128) / 127.0f, -1.0f, 1.0f);
+	float fLY = Clamp((ly - 128) / 127.0f, -1.0f, 1.0f);
+	float fRX = Clamp((rx - 128) / 127.0f, -1.0f, 1.0f);
+	float fRY = Clamp((ry - 128) / 127.0f, -1.0f, 1.0f);
+	if ( Abs(fLX) > 0.3f || Abs(fLY) > 0.3f )
+	{
+		s.LeftStickX = (int32)(fLX * 128.0f);
+		s.LeftStickY = (int32)(fLY * 128.0f);
+	}
+	if ( Abs(fRX) > 0.3f || Abs(fRY) > 0.3f )
+	{
+		s.RightStickX = (int32)(fRX * 128.0f);
+		s.RightStickY = (int32)(fRY * 128.0f);
+	}
+	return true;
+}
+
+// Drains every report that arrived since the last frame without blocking, keeping the latest state.
+static void SonyPadPump(CSonyHidPad &pad)
+{
+	for ( int32 guard = 0; guard < 128 && pad.handle != INVALID_HANDLE_VALUE; guard++ )
+	{
+		DWORD got = 0;
+		if ( pad.readPending )
+		{
+			if ( !GetOverlappedResult(pad.handle, &pad.overlapped, &got, FALSE) )
+			{
+				if ( GetLastError() != ERROR_IO_INCOMPLETE )
+					SonyPadClose(pad);		// unplugged or switched off; the rescan picks it up again
+				return;
+			}
+			pad.readPending = false;
+			if ( SonyPadParse(pad, pad.buffer, got) )
+				pad.haveState = true;
+		}
+
+		ResetEvent(pad.overlapped.hEvent);
+		got = 0;
+		if ( ReadFile(pad.handle, pad.buffer, pad.reportLength, &got, &pad.overlapped) )
+		{
+			if ( SonyPadParse(pad, pad.buffer, got) )
+				pad.haveState = true;
+			continue;
+		}
+		if ( GetLastError() != ERROR_IO_PENDING )
+		{
+			SonyPadClose(pad);
+			return;
+		}
+		pad.readPending = true;
+	}
+}
+
+static void SonyPadUpdateList(void)
+{
+	if ( !sonyPadsInitialised )
+	{
+		for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
+			SonyPadReset(sonyPads[s]);
+		sonyPadsInitialised = true;
+	}
+
+	bool slotFree = false;
+	for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
+		if ( sonyPads[s].handle == INVALID_HANDLE_VALUE )
+			slotFree = true;
+	uint32 now = GetTickCount();
+	if ( slotFree && (int32)(now - sonyNextScanTime) >= 0 )
+	{
+		sonyNextScanTime = now + SONY_PAD_RESCAN_MS;
+		SonyPadScan();
+	}
+}
+
+static CSonyHidPad *SonyPadGet(RwInt32 n)
+{
+	if ( n < 0 )
+		return nil;
+	SonyPadUpdateList();
+	int32 found = 0;
+	for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
+	{
+		if ( sonyPads[s].handle == INVALID_HANDLE_VALUE )
+			continue;
+		if ( found == n )
+			return &sonyPads[s];
+		found++;
+	}
+	return nil;
+}
+
+// Reads the n-th PlayStation pad into state with the same layout AffectFromXinput uses for XInput pads.
+// Returns false if there is no such pad (the next frames retry and rescan).
+bool PsGetSonyPadState(RwInt32 n, CControllerState *state)
+{
+	CSonyHidPad *pad = SonyPadGet(n);
+	if ( pad == nil )
+		return false;
+	SonyPadPump(*pad);
+	if ( pad->handle == INVALID_HANDLE_VALUE || !pad->haveState )
+		return false;
+
+	const CControllerState &s = pad->state;
+	state->DPadUp = s.DPadUp; state->DPadDown = s.DPadDown; state->DPadLeft = s.DPadLeft; state->DPadRight = s.DPadRight;
+	state->Square = s.Square; state->Cross = s.Cross; state->Circle = s.Circle; state->Triangle = s.Triangle;
+	state->LeftShoulder1 = s.LeftShoulder1; state->RightShoulder1 = s.RightShoulder1;
+	state->LeftShoulder2 = s.LeftShoulder2; state->RightShoulder2 = s.RightShoulder2;
+	state->Select = s.Select;
+#ifdef REGISTER_START_BUTTON
+	state->Start = s.Start;
+#endif
+	state->LeftShock = s.LeftShock; state->RightShock = s.RightShock;
+	if ( s.LeftStickX || s.LeftStickY ) { state->LeftStickX = s.LeftStickX; state->LeftStickY = s.LeftStickY; }
+	if ( s.RightStickX || s.RightStickY ) { state->RightStickX = s.RightStickX; state->RightStickY = s.RightStickY; }
+	return true;
+}
+
+// Name of the n-th connected PlayStation pad for the controller detection menu, or nil.
+const char *PsGetSonyPadName(RwInt32 n)
+{
+	CSonyHidPad *pad = SonyPadGet(n);
+	if ( pad == nil )
+		return nil;
+	return pad->type == SONYPAD_DUALSENSE ? "DualSense" : "DualShock 4";
+}
+#endif // SONY_HID_PADS
 
 void _InputInitialiseJoys()
 {

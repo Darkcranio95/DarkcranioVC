@@ -152,11 +152,11 @@ CVisibilityPlugins::SetRenderWareCamera(RwCamera *camera)
 	else
 		ms_cullCompsDist = sq(TheCamera.LODDistMultiplier * 20.0f);
 
-	ms_vehicleLod0Dist = sq(70.0f * VEHICLE_LODDIST_MULTIPLIER);
-	ms_vehicleLod1Dist = sq(90.0f * VEHICLE_LODDIST_MULTIPLIER);
-	ms_vehicleFadeDist = sq(100.0f * VEHICLE_LODDIST_MULTIPLIER);
-	ms_bigVehicleLod0Dist = sq(60.0f * VEHICLE_LODDIST_MULTIPLIER);
-	ms_bigVehicleLod1Dist = sq(150.0f * VEHICLE_LODDIST_MULTIPLIER);
+	ms_vehicleLod0Dist = sq(70.0f * VEHICLE_LODDIST_MULTIPLIER);    // was 70
+	ms_vehicleLod1Dist = sq(90.0f * VEHICLE_LODDIST_MULTIPLIER);    // was 90
+	ms_vehicleFadeDist = sq(100.0f * VEHICLE_LODDIST_MULTIPLIER);    // unchanged
+	ms_bigVehicleLod0Dist = sq(70.0f * VEHICLE_LODDIST_MULTIPLIER); // was 60
+	ms_bigVehicleLod1Dist = sq(150.0f * VEHICLE_LODDIST_MULTIPLIER); // unchanged
 	ms_pedLod1Dist = sq(60.0f * TheCamera.LODDistMultiplier);
 	ms_pedFadeDist = sq(70.0f * TheCamera.LODDistMultiplier);
 }
@@ -457,35 +457,33 @@ CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_BigVehicle(RpAtomic *atomic)
 	return atomic;
 }
 
-RpAtomic*
+RpAtomic *
 CVisibilityPlugins::RenderVehicleHiDetailCB_Boat(RpAtomic *atomic)
 {
-	if(DistToCameraSq < ms_vehicleLod0Dist)
-		RENDERCALLBACK(atomic);
+	if(DistToCameraSq < sq(150.0f * VEHICLE_LODDIST_MULTIPLIER)) RENDERCALLBACK(atomic);
 	return atomic;
 }
 
-RpAtomic*
+RpAtomic *
 CVisibilityPlugins::RenderVehicleHiDetailAlphaCB_Boat(RpAtomic *atomic)
 {
-	if(DistToCameraSq < ms_vehicleLod0Dist){
-		if(GetAtomicId(atomic) & ATOMIC_FLAG_DRAWLAST){
-			if(!InsertAtomicIntoBoatSortedList(atomic, DistToCameraSq))
-				RENDERCALLBACK(atomic);
-		}else
+	if(DistToCameraSq < sq(150.0f * VEHICLE_LODDIST_MULTIPLIER)) {
+		if(GetAtomicId(atomic) & ATOMIC_FLAG_DRAWLAST) {
+			if(!InsertAtomicIntoBoatSortedList(atomic, DistToCameraSq)) RENDERCALLBACK(atomic);
+		} else
 			RENDERCALLBACK(atomic);
 	}
 	return atomic;
 }
 
-RpAtomic*
+RpAtomic *
 CVisibilityPlugins::RenderVehicleLoDetailCB_Boat(RpAtomic *atomic)
 {
 	RpClump *clump;
 	int32 alpha;
 
 	clump = RpAtomicGetClump(atomic);
-	if(DistToCameraSq >= ms_vehicleLod0Dist){
+	if(DistToCameraSq >= sq(150.0f * VEHICLE_LODDIST_MULTIPLIER)) {
 		alpha = GetClumpAlpha(clump);
 		if(alpha == 255)
 			RENDERCALLBACK(atomic);

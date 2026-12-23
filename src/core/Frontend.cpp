@@ -5622,6 +5622,11 @@ CMenuManager::UserInput(void)
 				m_bShowMouse = false;
 				goBack = true;
 			}
+#ifdef FIX_BUGS
+			// the pad's back button on the pause menu resumes the game, like Escape does (handled in SwitchMenuOnAndOff)
+			else if (m_nCurrScreen == MENUPAGE_PAUSE_MENU && !m_bGameNotLoaded && CPad::GetPad(0)->GetBackJustDown())
+				m_bShutDownFrontEndRequested = true;
+#endif
 		}
 
 		if(((goDown) || (goUp)) || (optionSelected)) { goBack = false; }
@@ -7513,6 +7518,7 @@ CMenuManager::PrintController(void)
 	switch (m_PrefsControllerType)
 	{
 	case CONTROLLER_DUALSHOCK4:
+	case CONTROLLER_DUALSENSE:	// uses the DualShock 4 picture unless FRONTEND_DS5.TXD exists
 		TEXT_L1_Y += 7.0f;
 		TEXT_L1_Y_VEH = TEXT_L1_Y;
 		TEXT_R1_Y += 7.0f;
@@ -8178,6 +8184,7 @@ CMenuManager::LoadController(int8 type)
 	case CONTROLLER_DUALSHOCK2:
 	case CONTROLLER_DUALSHOCK3:
 	case CONTROLLER_DUALSHOCK4:
+	case CONTROLLER_DUALSENSE:
 		CFont::LoadButtons("MODELS/PS3BTNS.TXD");
 		break;
 	case CONTROLLER_NINTENDO_SWITCH:
@@ -8203,6 +8210,14 @@ CMenuManager::LoadController(int8 type)
 			CFileMgr::CloseFile(file);
 			bTxdMissing = false;
 		}
+	if (bTxdMissing && type == CONTROLLER_DUALSENSE) {
+		// no DualSense picture installed: show the DualShock 4 one, same buttons and layout
+		type = CONTROLLER_DUALSHOCK4;
+		if (int file = CFileMgr::OpenFile(controllerTypesPaths[type])) {
+			CFileMgr::CloseFile(file);
+			bTxdMissing = false;
+		}
+	}
 
 	int txdSlot = -1;
 
@@ -8224,6 +8239,27 @@ CMenuManager::LoadController(int8 type)
 		m_aFrontEndSprites[i].SetTexture(FrontendFilenames[i][0], FrontendFilenames[i][1]);
 		m_aFrontEndSprites[i].SetAddressing(rwTEXTUREADDRESSBORDER);
 	}
+}
+
+// A PlayStation pad was detected (read over HID): show PlayStation buttons unless the player already picked a
+// PlayStation style, in which case their choice is kept.
+void
+CMenuManager::ApplyDetectedControllerType(int8 type)
+{
+	switch (m_PrefsControllerType)
+	{
+	case CONTROLLER_DUALSHOCK2:
+	case CONTROLLER_DUALSHOCK3:
+	case CONTROLLER_DUALSHOCK4:
+	case CONTROLLER_DUALSENSE:
+		return;
+	}
+	m_PrefsControllerType = type;
+	if (m_bMenuActive)
+		LoadController(type);
+	else
+		CFont::LoadButtons("MODELS/PS3BTNS.TXD");	// the menu picture is loaded with the menu
+	SaveSettings();
 }
 #endif // GAMEPAD_MENU
 

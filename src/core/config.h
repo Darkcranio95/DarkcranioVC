@@ -347,12 +347,15 @@ enum Config {
 #undef PC_WATER
 #define WATER_CHEATS
 
-//#define USE_CUTSCENE_SHADOW_FOR_PED // requires COMPATIBLE_SAVES
+#define USE_CUTSCENE_SHADOW_FOR_PED // requires COMPATIBLE_SAVES
 //#define DISABLE_CUTSCENE_SHADOWS
 
 // Pad
 #if !defined(RW_GL3) && !defined(RW_WGPU) && defined(_WIN32)
 #define XINPUT
+#if defined RW_D3D9 || defined RWLIBS
+//#define SONY_HID_PADS // read PlayStation pads (DS4, DualSense) straight from HID when no XInput pad is in that slot
+#endif
 #endif
 #if defined XINPUT || ((defined RW_GL3 || defined RW_WGPU) && !defined LIBRW_SDL2 && !defined GTA_HANDHELD)
 #define DETECT_JOYSTICK_MENU // Then we'll expect user to enter Controller->Detect joysticks if his joystick isn't detected at the start.

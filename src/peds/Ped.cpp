@@ -419,7 +419,7 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 CPed::~CPed(void)
 {
 #ifdef USE_CUTSCENE_SHADOW_FOR_PED
-	if ( m_pRTShadow ) delete m_pRTShadow;
+	PedShadowPool::Release(this);
 #endif
 
 #ifdef CLIMBING
@@ -516,12 +516,8 @@ CPed::SetModelIndex(uint32 mi)
 
 	UpdateRpHAnim();
 #ifdef USE_CUTSCENE_SHADOW_FOR_PED
-	if (!m_pRTShadow)
-	{
-		m_pRTShadow = new CCutsceneShadow;
-		m_pRTShadow->Create(m_rwObject, 10, 1, 1, 1);
-		//m_pRTShadow->Create(m_rwObject, 8, 0, 0, 0);
-	}
+	// the shadow is taken from the pool when it's first drawn, see CShadows::StoreShadowForPed
+	m_pRTShadow = nil;
 #endif
 }
 
@@ -534,6 +530,10 @@ CPed::SetPedStats(ePedStats pedStat)
 void
 CPed::DeleteRwObject()
 {
+#ifdef USE_CUTSCENE_SHADOW_FOR_PED
+	PedShadowPool::Release(this);
+	m_pRTShadow = nil;
+#endif
 	CEntity::DeleteRwObject();
 }
 

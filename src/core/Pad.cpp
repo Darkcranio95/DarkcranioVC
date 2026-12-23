@@ -941,8 +941,28 @@ void CPad::UpdateMouse()
 	OldMouseControllerState = NewMouseControllerState;
 	NewMouseControllerState = PCTempMouseControllerState;
 #else
+#ifdef FIX_BUGS
+	static bool mouseWasRead = false;
+	// A captured (disabled) cursor can't be outside the window. GLFW only reports the cursor entering, which
+	// doesn't happen when the cursor is captured while the window is already in front (macOS), so
+	// the mouse stayed off until the window was minimized and restored.
+	if ( IsForegroundApp() && (PSGLOBAL(cursorIsInWindow) || glfwGetInputMode(PSGLOBAL(window), GLFW_CURSOR) == GLFW_CURSOR_DISABLED) )
+#else
 	if ( IsForegroundApp() && PSGLOBAL(cursorIsInWindow) )
+#endif
 	{
+#ifdef FIX_BUGS
+		// While the mouse wasn't read, the cursor kept moving and lastMousePos stayed old. The first frame
+		// then saw a huge jump: the view snapped to the vertical limit and took seconds to come back.
+		if ( !mouseWasRead )
+		{
+			double x0, y0;
+			glfwGetCursorPos(PSGLOBAL(window), &x0, &y0);
+			PSGLOBAL(lastMousePos.x) = x0;
+			PSGLOBAL(lastMousePos.y) = y0;
+			mouseWasRead = true;
+		}
+#endif
 		double xpos = 1.0f, ypos;
 		glfwGetCursorPos(PSGLOBAL(window), &xpos, &ypos);
 		// Zero is a valid menu position when the virtual cursor reaches the left edge.
@@ -982,6 +1002,10 @@ void CPad::UpdateMouse()
 		OldMouseControllerState = NewMouseControllerState;
 		NewMouseControllerState = PCTempMouseControllerState;
 	}
+#ifdef FIX_BUGS
+	else
+		mouseWasRead = false;
+#endif
 #endif
 }
 
@@ -1698,6 +1722,11 @@ int CPad::XInputJoy1 = 0;
 int CPad::XInputJoy2 = 1;
 void CPad::AffectFromXinput(uint32 pad)
 {
+#ifdef SONY_HID_PADS
+	// logical pad before the XInputJoy1/2 remap: logical 0 uses the first PlayStation HID pad, logical 1 the second.
+	// m_bMapPadOneToPadTwo is honoured because UpdatePads already passes the swapped logical index.
+	uint32 sonyPad = pad;
+#endif
 	pad = pad == 0 ? XInputJoy1 : XInputJoy2;
 	if (pad == -1) // LoadINIControllerSettings can set it to -1
 		return;
@@ -1779,6 +1808,20 @@ void CPad::AffectFromXinput(uint32 pad)
 
 		XInputSetState(pad, &VibrationState);
 	}
+#ifdef SONY_HID_PADS
+	else if (PsGetSonyPadState(sonyPad, &PCTempJoyState)) {
+#ifdef GAMEPAD_MENU
+		// first time a PlayStation pad drives the player this session: switch to PlayStation buttons
+		static bool bControllerTypeApplied = false;
+		if (sonyPad == 0 && !bControllerTypeApplied) {
+			bControllerTypeApplied = true;
+			const char *name = PsGetSonyPadName(0);
+			FrontEndMenuManager.ApplyDetectedControllerType(name && strcmp(name, "DualSense") == 0 ?
+				CMenuManager::CONTROLLER_DUALSENSE : CMenuManager::CONTROLLER_DUALSHOCK4);
+		}
+#endif
+	}
+#endif
 }
 #endif
 
@@ -1841,6 +1884,20 @@ void CPad::UpdatePads(void)
 #else
 	if (IsAffectedByController && (GetPad(0)->PCTempKeyState.CheckForInput() || GetPad(0)->PCTempMouseState.CheckForInput()))
 		IsAffectedByController = false;
+#ifdef FIX_BUGS
+	// With the Standard (mouse) control method the on-foot camera and aiming stayed in mouse mode while a pad was being
+	// used, so the pad's target lock (R1) and camera centering (L1) did nothing. Use the Classic (pad) behaviour while
+	// only the pad is in use. The mouse wins while it's being used (and for 2 s after), so moving with the stick while
+	// aiming with the mouse keeps working without flipping between the two modes.
+	if (FrontEndMenuManager.m_ControlMethod == CONTROL_STANDARD) {
+		static uint32 lastMouseUseTime = 0;
+		uint32 now = CTimer::GetTimeInMillisecondsPauseMode();
+		if (GetPad(0)->PCTempMouseState.CheckForInput() || GetPad(0)->GetMouseX() != 0.0f || GetPad(0)->GetMouseY() != 0.0f)
+			lastMouseUseTime = now;
+		bool mouseInUse = lastMouseUseTime != 0 && now - lastMouseUseTime < 2000;
+		CCamera::m_bUseMouse3rdPerson = mouseInUse || !IsAffectedByController;
+	}
+#endif
 #endif
 #endif
 

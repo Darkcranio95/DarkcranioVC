@@ -511,7 +511,7 @@ CShadows::StoreShadowForVehicle(CVehicle *pCar, VEH_SHD_TYPE type)
 				break;
 				
 			default:
-				fDrawDistance = 18.0f;
+				fDrawDistance = 60.0f;
 				break;
 		}
 
@@ -832,8 +832,8 @@ StoreShadowForCutscenePedObject(CPed *pObject, float fDisplacementX, float fDisp
 			
 			CShadows::CalcPedShadowValues(at, &fFrontX, &fFrontY, &fSideX, &fSideY, &fDisplacementX, &fDisplacementY);
 			
-			pos.x -= 2.5f * fDisplacementX;
-			pos.y -= 2.5f * fDisplacementY;
+			pos.x -= 2.0f * fDisplacementX;
+			pos.y -= 2.0f * fDisplacementY;
 			
 			CShadows::StoreShadowToBeRendered(SHADOWTYPE_INVCOLOR, texture, &pos,
 				fFrontX * 1.5f, fFrontY * 1.5f,
@@ -859,16 +859,22 @@ CShadows::StoreShadowForPed(CPed *pPed, float fDisplacementX, float fDisplacemen
 			if ( CTimeCycle::GetShadowStrength() != 0 )
 			{
 #ifdef USE_CUTSCENE_SHADOW_FOR_PED
-					CCutsceneShadow *pShadow = pPed->m_pRTShadow;
-				
-					if (pShadow)
-					{
-						if (pShadow->IsInitialized())
-							pShadow->UpdateForCutscene();
-						::StoreShadowForCutscenePedObject(pPed, fDisplacementX, fDisplacementY, fFrontX, fFrontY, fSideX, fSideY);
-					}
-					
+				// same range and view test as StoreShadowForCutscenePedObject: don't render what won't be drawn
+				CVector pos = pPed->GetPosition();
+				if ( (pos - TheCamera.GetPosition()).MagnitudeSqr2D() >= SQR(50.0f) )
 					return;
+				const bool isPlayer = (CEntity*)pPed == (CEntity*)FindPlayerPed();
+				if ( !isPlayer && !TheCamera.IsSphereVisible(pos, 2.0f) )
+					return;
+
+				pPed->m_pRTShadow = PedShadowPool::Get(pPed, pPed->m_rwObject, isPlayer);
+				if ( pPed->m_pRTShadow )
+				{
+					pPed->m_pRTShadow->UpdateForCutscene();
+					::StoreShadowForCutscenePedObject(pPed, fDisplacementX, fDisplacementY, fFrontX, fFrontY, fSideX, fSideY);
+					return;
+				}
+				// all in use: fall through to the simple shadow
 #endif
 
 				StoreShadowForPedObject(pPed,

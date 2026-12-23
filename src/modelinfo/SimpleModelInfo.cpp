@@ -98,9 +98,10 @@ CSimpleModelInfo::SetAtomic(int n, RpAtomic *atomic)
 void
 CSimpleModelInfo::SetLodDistances(float *dist)
 {
-	m_lodDistances[0] = dist[0];
-	m_lodDistances[1] = dist[1];
-	m_lodDistances[2] = dist[2];
+	float k = dist[0] <= 100.0f ? 2.0f : 1.0f; // small objects only
+	m_lodDistances[0] = dist[0] * k;
+	m_lodDistances[1] = dist[1] * k;
+	m_lodDistances[2] = dist[2] * k;
 }
 
 void

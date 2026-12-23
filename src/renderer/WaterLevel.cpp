@@ -832,9 +832,9 @@ inline float
 _GetWavyDrawDist()
 {
 	if ( FindPlayerVehicle() && FindPlayerVehicle()->IsBoat() )
-		return 120.0f;
+		return 360.0f;
 	else
-		return 70.0f;
+		return 210.0f;
 }
 
 inline void
