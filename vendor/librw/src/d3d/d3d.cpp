@@ -502,8 +502,10 @@ rasterCreateZbuffer(Raster *raster)
 		natras->texture = d3d9Globals.defaultDepthSurf;
 	else{
 		IDirect3DSurface9 *surf = nil;
+		// Off-screen depth buffers go with render target textures, which are never multisampled. D3D9 needs both
+		// to match, otherwise nothing gets drawn (ped shadows vanished with antialiasing on).
 		d3ddevice->CreateDepthStencilSurface(raster->width, raster->height, (D3DFORMAT)natras->format,
-			d3d9Globals.present.MultiSampleType, d3d9Globals.present.MultiSampleQuality,
+			D3DMULTISAMPLE_NONE, 0,
 			FALSE, &surf, nil);
 		assert(natras->texture == nil);
 		natras->texture = surf;

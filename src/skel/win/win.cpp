@@ -1209,12 +1209,21 @@ void HandleGraphEvent(void)
 	}
 }
 
+#ifdef SONY_HID_PADS
+static void SonyPadOnDeviceChange(WPARAM wParam, LPARAM lParam);
+#endif
+
 /*
  *****************************************************************************
  */ 
 LRESULT CALLBACK
 MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
+#ifdef SONY_HID_PADS
+	if (message == WM_DEVICECHANGE)
+		SonyPadOnDeviceChange(wParam, lParam);
+#endif
+
 	POINTS points;
 	static BOOL noMemory = FALSE;
 
@@ -3228,7 +3237,6 @@ extern "C" {
 #pragma comment( lib, "setupapi.lib" )
 
 #define SONY_VENDOR_ID 0x054C
-#define SONY_PAD_RESCAN_MS 2000
 
 enum { SONYPAD_NONE, SONYPAD_DS4, SONYPAD_DUALSENSE };
 
@@ -3249,7 +3257,29 @@ struct CSonyHidPad
 
 static CSonyHidPad sonyPads[2];
 static bool sonyPadsInitialised;
+// Looking for pads walks every HID device and hitches the game, so it is only done at start, when a Sony device shows up
+// and after a pad stopped answering.
+static int32 sonyScansLeft;
 static uint32 sonyNextScanTime;
+
+static void SonyPadRequestScan(uint32 delay, int32 tries)
+{
+	sonyScansLeft = tries;
+	sonyNextScanTime = GetTickCount() + delay;
+}
+
+static void SonyPadOnDeviceChange(WPARAM wParam, LPARAM lParam)
+{
+	if ( wParam != DBT_DEVICEARRIVAL || lParam == 0 || ((PDEV_BROADCAST_HDR)lParam)->dbch_devicetype != DBT_DEVTYP_DEVICEINTERFACE )
+		return;
+	char name[512];
+	strncpy(name, ((PDEV_BROADCAST_DEVICEINTERFACE_A)lParam)->dbcc_name, sizeof(name) - 1);
+	name[sizeof(name) - 1] = '\0';
+	_strlwr(name);
+	// USB and Bluetooth paths both carry Sony's vendor ID; the device may need a moment before it can be opened
+	if ( strstr(name, "054c") )
+		SonyPadRequestScan(500, 2);
+}
 
 static int32 SonyPadType(USHORT pid)
 {
@@ -3491,7 +3521,10 @@ static void SonyPadPump(CSonyHidPad &pad)
 			if ( !GetOverlappedResult(pad.handle, &pad.overlapped, &got, FALSE) )
 			{
 				if ( GetLastError() != ERROR_IO_INCOMPLETE )
-					SonyPadClose(pad);		// unplugged or switched off; the rescan picks it up again
+				{
+					SonyPadClose(pad);		// unplugged or switched off
+					SonyPadRequestScan(1000, 1);
+				}
 				return;
 			}
 			pad.readPending = false;
@@ -3510,6 +3543,7 @@ static void SonyPadPump(CSonyHidPad &pad)
 		if ( GetLastError() != ERROR_IO_PENDING )
 		{
 			SonyPadClose(pad);
+			SonyPadRequestScan(1000, 1);
 			return;
 		}
 		pad.readPending = true;
@@ -3523,17 +3557,28 @@ static void SonyPadUpdateList(void)
 		for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
 			SonyPadReset(sonyPads[s]);
 		sonyPadsInitialised = true;
+
+		DEV_BROADCAST_DEVICEINTERFACE_A filter;
+		memset(&filter, 0, sizeof(filter));
+		filter.dbcc_size = sizeof(filter);
+		filter.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+		HidD_GetHidGuid(&filter.dbcc_classguid);
+		RegisterDeviceNotificationA(PSGLOBAL(window), &filter, DEVICE_NOTIFY_WINDOW_HANDLE);
+		SonyPadRequestScan(0, 1);
 	}
 
-	bool slotFree = false;
-	for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
-		if ( sonyPads[s].handle == INVALID_HANDLE_VALUE )
-			slotFree = true;
-	uint32 now = GetTickCount();
-	if ( slotFree && (int32)(now - sonyNextScanTime) >= 0 )
+	if ( sonyScansLeft > 0 && (int32)(GetTickCount() - sonyNextScanTime) >= 0 )
 	{
-		sonyNextScanTime = now + SONY_PAD_RESCAN_MS;
+		sonyScansLeft--;
+		sonyNextScanTime = GetTickCount() + 2000;
+		int32 before = 0, after = 0;
+		for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
+			before += sonyPads[s].handle != INVALID_HANDLE_VALUE;
 		SonyPadScan();
+		for ( int32 s = 0; s < ARRAY_SIZE(sonyPads); s++ )
+			after += sonyPads[s].handle != INVALID_HANDLE_VALUE;
+		if ( after > before )
+			sonyScansLeft = 0;		// found it, no second try needed
 	}
 }
 
