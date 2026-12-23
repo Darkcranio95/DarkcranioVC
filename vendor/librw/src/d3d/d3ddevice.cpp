@@ -2011,9 +2011,11 @@ deviceSystem(DeviceReq req, void *arg, int32 n)
 			assert(d3d9Globals.d3d9 != nil);
 			uint32 level;
 			DWORD quality;
+			// not startMode: the saved level is checked before the device is started, when startMode is still empty
+			const auto &mode = d3d9Globals.modes[d3d9Globals.currentMode];
 			for (level = D3DMULTISAMPLE_16_SAMPLES; level > D3DMULTISAMPLE_NONMASKABLE; level--) {
-				if (SUCCEEDED(d3d9Globals.d3d9->CheckDeviceMultiSampleType(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, d3d9Globals.startMode.mode.Format,
-				                                                           !(d3d9Globals.startMode.flags & VIDEOMODEEXCLUSIVE), (D3DMULTISAMPLE_TYPE)level,
+				if (SUCCEEDED(d3d9Globals.d3d9->CheckDeviceMultiSampleType(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, mode.mode.Format,
+				                                                           !(mode.flags & VIDEOMODEEXCLUSIVE), (D3DMULTISAMPLE_TYPE)level,
 				                                                           &quality)))
 					return level;
 			}

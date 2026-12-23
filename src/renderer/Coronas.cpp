@@ -727,6 +727,8 @@ CRegisteredCorona::Update(void)
 	registeredThisFrame = false;
 }
 
+#define LIGHT_CORONA_DIST_MULT (4.0f)	// street lamps, neon, building lights
+
 void
 CEntity::ProcessLightsForEntity(void)
 {
@@ -854,14 +856,14 @@ CEntity::ProcessLightsForEntity(void)
 			if(lightOn)
 				CCoronas::RegisterCorona((uintptr)this + i,
 					effect->col.r, effect->col.g, effect->col.b, 255,
-					pos, effect->light.size, effect->light.dist,
+					pos, effect->light.size, effect->light.dist*LIGHT_CORONA_DIST_MULT,
 					effect->light.corona, effect->light.flareType, effect->light.roadReflection,
 					effect->light.flags&LIGHTFLAG_LOSCHECK, CCoronas::STREAK_OFF, 0.0f,
 					!!(effect->light.flags&LIGHTFLAG_LONG_DIST));
 			else if(lightFlickering)
 				CCoronas::RegisterCorona((uintptr)this + i,
 					0, 0, 0, 255,
-					pos, effect->light.size, effect->light.dist,
+					pos, effect->light.size, effect->light.dist*LIGHT_CORONA_DIST_MULT,
 					effect->light.corona, effect->light.flareType, effect->light.roadReflection,
 					effect->light.flags&LIGHTFLAG_LOSCHECK, CCoronas::STREAK_OFF, 0.0f,
 					!!(effect->light.flags&LIGHTFLAG_LONG_DIST));

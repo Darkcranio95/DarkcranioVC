@@ -13,8 +13,8 @@
 #include "RenderBuffer.h"
 #include "Rubbish.h"
 
-#define RUBBISH_MAX_DIST (23.0f)
-#define RUBBISH_FADE_DIST (20.0f)
+#define RUBBISH_MAX_DIST (92.0f)
+#define RUBBISH_FADE_DIST (80.0f)
 
 RwTexture *gpRubbishTexture[4];
 RwImVertexIndex RubbishIndexList[6];
