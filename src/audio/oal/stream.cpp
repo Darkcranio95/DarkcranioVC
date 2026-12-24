@@ -1,6 +1,10 @@
+// standard headers before common.h, its Min/Max macros can break them
+#include <string>
+#include <vector>
 #include "common.h"
 
 #ifdef AUDIO_OAL
+#include <AL/alc.h>
 
 #if defined _MSC_VER && !defined CMAKE_NO_AUTOLINK
 #ifdef AUDIO_OAL_USE_SNDFILE
@@ -1960,4 +1964,73 @@ void CStream::ProviderTerm()
 	ClearBuffers();
 }
 	
+// Screenshot camera shutter. Plays the game's own camera samples (left and right
+// file) without touching the two mission audio slots that scripts use.
+static ALuint shutterSource;
+static ALuint shutterBuffer;
+
+static std::vector<int16>
+ReadShutterWav(const std::string &path, uint32 &rate, uint32 &channels)
+{
+	std::vector<int16> samples;
+	CWavFile wav(path.c_str());
+	if(!wav.IsOpened())
+		return samples;
+	rate = wav.GetSampleRate();
+	channels = wav.GetChannels();
+	std::vector<uint8> block(wav.GetBufferSize() + 16);
+	uint32 bytes;
+	while((bytes = wav.Decode(block.data())) > 0 && samples.size() < rate * channels * 5){
+		const int16 *data = (const int16*)block.data();
+		samples.insert(samples.end(), data, data + bytes / sizeof(int16));
+	}
+	return samples;
+}
+
+void
+ScreenshotShutterRelease(void)
+{
+	if(shutterSource){
+		alSourceStop(shutterSource);
+		alDeleteSources(1, &shutterSource);
+		shutterSource = 0;
+	}
+	if(shutterBuffer){
+		alDeleteBuffers(1, &shutterBuffer);
+		shutterBuffer = 0;
+	}
+}
+
+void
+ScreenshotShutterPlay(const char *root, float volume)
+{
+	if(alcGetCurrentContext() == nil)
+		return;
+
+	if(shutterSource == 0){
+		uint32 rate = 0, channels = 0, rightRate = 0, rightChannels = 0;
+		std::vector<int16> left = ReadShutterWav(std::string(root) + "AUDIO\\CAMERAL.WAV", rate, channels);
+		std::vector<int16> right = ReadShutterWav(std::string(root) + "AUDIO\\CAMERAR.WAV", rightRate, rightChannels);
+		if(left.empty())
+			return;
+		if(channels == 1 && rightChannels == 1 && rightRate == rate){
+			std::vector<int16> both(Max(left.size(), right.size()) * 2, 0);
+			for(size_t i = 0; i < left.size(); i++)
+				both[i * 2] = left[i];
+			for(size_t i = 0; i < right.size(); i++)
+				both[i * 2 + 1] = right[i];
+			left.swap(both);
+			channels = 2;
+		}
+		alGenBuffers(1, &shutterBuffer);
+		alBufferData(shutterBuffer, channels == 2 ? AL_FORMAT_STEREO16 : AL_FORMAT_MONO16,
+			left.data(), (ALsizei)(left.size() * sizeof(int16)), rate);
+		alGenSources(1, &shutterSource);
+		alSourcei(shutterSource, AL_SOURCE_RELATIVE, AL_TRUE);
+		alSourcei(shutterSource, AL_BUFFER, shutterBuffer);
+	}
+	alSourcef(shutterSource, AL_GAIN, volume);
+	alSourcePlay(shutterSource);
+}
+
 #endif

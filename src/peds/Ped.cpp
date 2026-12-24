@@ -65,6 +65,25 @@ float CPed::maxPossibleClimbingHeight = 2.25f;
 float CPed::maxPossibleCheckHeightForPeds = 2.85f;
 float CPed::maxHighClimbingHeight = 1.5f;
 float CPed::highClimbingOffsetSpeed = 3.0f;
+
+#define CLIMBING_BLEND_TIME 0.15f	// seconds to blend from one climbing animation to the next
+#define CLIMBING_GLIDE_SPEED 4.5f	// average speed to the climbing start position
+#define CLIMBING_GLIDE_MAX_TIME 0.3f
+
+static CAnimBlendAssociation*
+ClimbingFadeIn(RpClump *clump, AnimationId animId)
+{
+	CAnimBlendAssociation *assoc = CAnimManager::AddAnimation(clump, ASSOCGRP_STD, animId);
+	assoc->blendAmount = 0.0f;
+	assoc->blendDelta = 1.0f / CLIMBING_BLEND_TIME;
+	return assoc;
+}
+
+static void
+ClimbingFadeOut(CAnimBlendAssociation *assoc)
+{
+	assoc->blendDelta = -Max(assoc->blendAmount, 0.01f) / CLIMBING_BLEND_TIME;
+}
 float CPed::playerVerticalVelocityAtWhichStartsToFall = -0.2f;
 #endif
 
@@ -415,6 +434,12 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 	currentClimbingJumpBAnim = nullptr;
 
 	currentJumpGlideAnim = nullptr;
+
+	climbingGlideOffset = CVector(0.0f, 0.0f, 0.0f);
+	climbingGlideHeadingOffset = 0.0f;
+	climbingGlideHeading = 0.0f;
+	climbingGlideTime = 0.0f;
+	climbingGlideDuration = 0.0f;
 
 	m_tJumpAllowedTimer = 0.0f;
 #endif
@@ -2183,16 +2208,18 @@ CPed::ProcessControl(void)
 				bIsClimbingIdle = false;
 				bIsClimbingPull = true;
 
-				currentClimbingIdleAnim->blendDelta = -1000.0f;
+				ClimbingFadeOut(currentClimbingIdleAnim);
+				currentClimbingIdleAnim = nullptr;
 
 				bUsesCollision = 0;
 
-				CAnimBlendAssociation* lowClimbAssoc = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_CLIMBING_PULL);
+				CAnimBlendAssociation* lowClimbAssoc = ClimbingFadeIn(GetClump(), ANIM_STD_CLIMBING_PULL);
 				lowClimbAssoc->SetFinishCallback(FinishClimbingPullCB, this);
 			}
 		}
 
-		CVector currentPedPosition = GetPosition();
+		// move along the climbing path, the glide offset comes on top of that
+		CVector currentPedPosition = GetPosition() - climbingGlideOffset * GetClimbingGlideLeft();
 		CVector distance;
 		float speed;
 		if (bIsClimbingHighJump || bIsClimbingIdle) {
@@ -2225,11 +2252,18 @@ CPed::ProcessControl(void)
 			}
 
 			CVector deltaNormal = distance / distanceMagnitude;
-			SetPosition(currentPedPosition + deltaNormal * deltaSpeed);
+			currentPedPosition += deltaNormal * Min(deltaSpeed, distanceMagnitude);
 		}
 		else if (bIsClimbingIdle) {
 			bUsesCollision = 1;
 		}
+
+		climbingGlideTime = Min(climbingGlideTime + deltaSeconds, climbingGlideDuration);
+		const float glideLeft = GetClimbingGlideLeft();
+		SetPosition(currentPedPosition + climbingGlideOffset * glideLeft);
+		m_fRotationDest = climbingGlideHeading;
+		m_fRotationCur = CGeneral::LimitRadianAngle(climbingGlideHeading + climbingGlideHeadingOffset * glideLeft);
+		SetHeading(m_fRotationCur);
 	}
 #endif
 
@@ -9864,7 +9898,7 @@ CPed::FinishLaunchCB(CAnimBlendAssociation *animAssoc, void *arg)
 	CColPoint hitBackwardPoint;
 	CColPoint hitJumpBPoint;
 	if (ped->CanPedClimbingThis(hitForwardPoint, hitBackwardPoint, hitJumpBPoint)) {
-		animAssoc->blendDelta = -1000.0f;
+		ClimbingFadeOut(animAssoc);
 
 		ped->StartClimbing(hitForwardPoint, hitBackwardPoint, hitJumpBPoint);
 		return;
@@ -10045,6 +10079,10 @@ void CPed::FinishClimbingPullCB(CAnimBlendAssociation* animAssoc, void* arg)
 
 	animAssoc->blendDelta = -1000.0f;
 
+	// cancelled while pulling up
+	if (!ped->bIsClimbing)
+		return;
+
 	ped->bIsClimbingPull = false;
 
 	if (ped->bIsClimbingJumpB) {
@@ -10064,9 +10102,9 @@ CPed::FinishClimbingCB(CAnimBlendAssociation *animAssoc, void *arg)
 	if (ped->bIsClimbing)
 	{
 		if (!ped->bIsClimbingJumpB) {
-			animAssoc->blendDelta = -1000.0f;
+			ClimbingFadeOut(animAssoc);
 
-			CAnimBlendAssociation* lowClimbFinishAnim = CAnimManager::AddAnimation(ped->GetClump(), ASSOCGRP_STD, ANIM_STD_CLIMBING_STAND_FINISH);
+			CAnimBlendAssociation* lowClimbFinishAnim = ClimbingFadeIn(ped->GetClump(), ANIM_STD_CLIMBING_STAND_FINISH);
 			lowClimbFinishAnim->SetFinishCallback(FinishFinallyStandClimbingCB, ped);
 		}
 
@@ -10594,11 +10632,18 @@ bool CPed::CheckPotentialClimbingTheFencePlaceFind(CColPoint& hitForwardPoint, C
 
 void CPed::StartClimbing(CColPoint& hitForwardPoint, CColPoint& hitBackwardPoint, CColPoint& hitJumpBPoint)
 {
-	if (currentJumpGlideAnim)
-		currentJumpGlideAnim->blendDelta = -1000.0f;
+	// the stored pointer can be stale here, the animation is deleted on landing
+	CAnimBlendAssociation* glideAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_JUMP_GLIDE);
+	if (glideAssoc)
+		ClimbingFadeOut(glideAssoc);
+	currentJumpGlideAnim = nullptr;
+
+	const CVector startPosition = GetPosition();
+	const float startHeading = m_fRotationCur;
 
 	bIsInTheAir = false;
 	bIsStanding = true;
+	m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);	// or the jump keeps pushing upwards
 
 	CVector reverseForwardPointNormal = -hitForwardPoint.normal;
 	m_fRotationCur = reverseForwardPointNormal.Heading();
@@ -10627,7 +10672,7 @@ void CPed::StartClimbing(CColPoint& hitForwardPoint, CColPoint& hitBackwardPoint
 
 		newClimbingIdlePosition = correctedPedStartPosition + CVector(0.0f, 0.0f, 0.95f);
 
-		CAnimBlendAssociation* idleClimbAssoc = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_CLIMBING_JUMP);
+		CAnimBlendAssociation* idleClimbAssoc = ClimbingFadeIn(GetClump(), ANIM_STD_CLIMBING_JUMP);
 		idleClimbAssoc->SetFinishCallback(FinishHighClimbingCB, this);
 	} else {
 		if (bIsClimbingJumpB) {
@@ -10639,24 +10684,50 @@ void CPed::StartClimbing(CColPoint& hitForwardPoint, CColPoint& hitBackwardPoint
 
 				correctedClimbingStandPosition = (hitForwardPoint.point + hitForwardPoint.normal * 0.4f);
 
-				CAnimBlendAssociation* idleClimbAssoc = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_CLIMBING_JUMP);
+				CAnimBlendAssociation* idleClimbAssoc = ClimbingFadeIn(GetClump(), ANIM_STD_CLIMBING_JUMP);
 				idleClimbAssoc->SetFinishCallback(FinishHighClimbingCB, this);
 			}
 			else {
 				correctedClimbingStandPosition = (hitForwardPoint.point + hitForwardPoint.normal * 0.3f);
 				SetPosition(correctedClimbingStandPosition);
 
-				currentClimbingJumpBAnim = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_CLIMBING_JUMP_B);
+				currentClimbingJumpBAnim = ClimbingFadeIn(GetClump(), ANIM_STD_CLIMBING_JUMP_B);
 				currentClimbingJumpBAnim->SetFinishCallback(FinishClimbingCB, this);
 			}
 		}
 		else {
 			SetPosition(correctedClimbingStandPosition + CVector(0.0f, 0.0f, 0.1f));
 
-			currentClimbingStandAnim = CAnimManager::AddAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_CLIMBING_STAND);
+			currentClimbingStandAnim = ClimbingFadeIn(GetClump(), ANIM_STD_CLIMBING_STAND);
 			currentClimbingStandAnim->SetFinishCallback(FinishClimbingCB, this);
 		}
 	}
+
+	StartClimbingGlide(startPosition, startHeading);
+}
+
+// The ped has been put to where the climb starts. Bring it back to where it came
+// from and let it cover the way during the next frames.
+void CPed::StartClimbingGlide(const CVector& startPosition, float startHeading)
+{
+	climbingGlideOffset = startPosition - GetPosition();
+	climbingGlideHeading = m_fRotationCur;
+	climbingGlideHeadingOffset = CGeneral::LimitRadianAngle(startHeading - m_fRotationCur);
+	climbingGlideTime = 0.0f;
+	climbingGlideDuration = Clamp(climbingGlideOffset.Magnitude() / CLIMBING_GLIDE_SPEED, CLIMBING_BLEND_TIME, CLIMBING_GLIDE_MAX_TIME);
+
+	SetPosition(startPosition);
+	m_fRotationCur = startHeading;
+	SetHeading(m_fRotationCur);
+}
+
+// 1 at the start of the glide, 0 when it is done
+float CPed::GetClimbingGlideLeft(void) const
+{
+	if (climbingGlideTime >= climbingGlideDuration)
+		return 0.0f;
+	const float t = climbingGlideTime / climbingGlideDuration;
+	return 1.0f - t * t * (3.0f - 2.0f * t);
 }
 
 void CPed::EndClimbing(bool bIsCancel)
@@ -10682,6 +10753,11 @@ void CPed::EndClimbing(bool bIsCancel)
 				SetPosition(correctedClimbingStandPosition);
 			}
 		}
+
+		m_fRotationCur = climbingGlideHeading;
+		m_fRotationDest = climbingGlideHeading;
+		climbingGlideOffset = CVector(0.0f, 0.0f, 0.0f);
+		climbingGlideTime = climbingGlideDuration = 0.0f;
 
 		bIsReadyToClimbing = false;
 		bIsClimbing = false;

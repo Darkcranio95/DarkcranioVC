@@ -2198,6 +2198,10 @@ int8 CRunningScript::ProcessCommands900To999(int32 command)
 		}
 		wchar* text = CTheScripts::GetTextByKeyFromScript(&m_nIp);
 		CHud::SetHelpMessage(text, false);
+		// last of the car button tips of the first tutorial (handbrake)
+		const char *helpKey = (const char*)&CTheScripts::ScriptSpace[m_nIp - KEY_LENGTH_IN_SCRIPT];
+		if (strncmp(helpKey, "HELP6_", 6) == 0)
+			CTheScripts::ClimbingTutorialArm();
 		return 0;
 	}
 	case COMMAND_CLEAR_HELP:

@@ -41,6 +41,16 @@ class CSprite2d;
 bool DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue, int16 BottomRed, int16 BottomGreen, int16 BottomBlue, int16 Alpha);
 bool DoRWStuffStartOfFrame_Horizon(int16 TopRed, int16 TopGreen, int16 TopBlue, int16 BottomRed, int16 BottomGreen, int16 BottomBlue, int16 Alpha);
 void DoRWStuffEndOfFrame(void);
+
+// PrintScreen screenshot with postcard animation (postfx.cpp)
+void ScreenshotRequest(void);
+void ScreenshotEndOfFrame(void);
+void ScreenshotShutdown(void);
+#ifdef AUDIO_OAL
+// camera sound of the game, on a source of its own (audio/oal/stream.cpp)
+void ScreenshotShutterPlay(const char *root, float volume);
+void ScreenshotShutterRelease(void);
+#endif
 void PreAllocateRwObjects(void);
 void InitialiseGame(void);
 void BeginLoadingScreen(void);

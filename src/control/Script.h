@@ -501,6 +501,8 @@ public:
 	static float ScriptTimeStep; // game time step covered by the current script tick
 	static int32 NumScriptDraws;
 	static void ProcessSkippedFrame();
+	static void ClimbingTutorialArm();	// the handbrake tip has just been shown
+	static void ClimbingTutorialProcess();
 	static void LatchPerFrameFlags();
 	static void ClearPerFrameFlagLatches();
 	static bool HasVehicleCollidedSinceLastTick(CVehicle* pVehicle);

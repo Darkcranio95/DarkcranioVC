@@ -699,6 +699,14 @@ public:
 
 	CAnimBlendAssociation* currentJumpGlideAnim;
 
+	// What is left of the way to the climbing start position and heading.
+	// Fades out over a short time so the ped glides there instead of teleporting.
+	CVector climbingGlideOffset;
+	float climbingGlideHeadingOffset;
+	float climbingGlideHeading;
+	float climbingGlideTime;
+	float climbingGlideDuration;
+
 	float m_tJumpAllowedTimer;
 #endif
 
@@ -730,6 +738,9 @@ public:
 	void StartClimbing(CColPoint& hitForwardPoint, CColPoint& hitBackwardPoint, CColPoint& hitJumpBPoint);
 
 	void EndClimbing(bool bIsCancel);
+
+	void StartClimbingGlide(const CVector& startPosition, float startHeading);
+	float GetClimbingGlideLeft(void) const;
 #endif
 
 	void DeleteRwObject();

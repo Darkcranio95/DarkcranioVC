@@ -757,8 +757,45 @@ int CTheScripts::OpenScript()
 }
 #endif
 
+// Climbing tips of the first tutorial: shown one after the other when the car
+// button tips are over. Texts are CLIMBH1 and CLIMBH2 in the text files.
+static int ClimbingTutorialState;	// 0 off, 1 first tip due, 2 second tip due, 3 done
+static uint32 ClimbingTutorialTime;
+#define CLIMBING_TUTORIAL_DELAY 1000
+
+void CTheScripts::ClimbingTutorialArm()
+{
+	if (ClimbingTutorialState != 0)
+		return;
+	ClimbingTutorialState = 1;
+	ClimbingTutorialTime = CTimer::GetTimeInMilliseconds() + CLIMBING_TUTORIAL_DELAY;
+}
+
+void CTheScripts::ClimbingTutorialProcess()
+{
+	if (ClimbingTutorialState == 0 || ClimbingTutorialState == 3)
+		return;
+	if (!bEnableClimbing) {
+		ClimbingTutorialState = 3;
+		return;
+	}
+	// wait until the tip before is gone, scripts show theirs in between
+	if (CTimer::GetTimeInMilliseconds() < ClimbingTutorialTime || CHud::m_HelpMessageState != 0)
+		return;
+
+	wchar *text = TheText.Get(ClimbingTutorialState == 1 ? "CLIMBH1" : "CLIMBH2");
+	if (text == nil || text[0] == '*' || text[0] == 0) {	// not in this text file
+		ClimbingTutorialState = 3;
+		return;
+	}
+	CHud::SetHelpMessage(text, false);
+	ClimbingTutorialState++;
+	ClimbingTutorialTime = CTimer::GetTimeInMilliseconds() + CLIMBING_TUTORIAL_DELAY;
+}
+
 void CTheScripts::Init()
 {
+	ClimbingTutorialState = 0;
 #ifdef FIX_HIGH_FPS_BUGS
 	bForceScriptTick = true;
 	TimeSinceLastScriptTick = 0;
@@ -911,6 +948,7 @@ void CTheScripts::Process()
 		return;
 	CommandsExecuted = 0;
 	ScriptsUpdated = 0;
+	ClimbingTutorialProcess();
 #ifdef FIX_HIGH_FPS_BUGS
 	UpsideDownCars.UpdateTimers();
 	StuckCars.Process();

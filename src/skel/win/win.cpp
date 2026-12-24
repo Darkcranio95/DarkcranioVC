@@ -1419,6 +1419,10 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 		{
 			RsKeyCodes ks;
 
+			// Windows only reports PrintScreen when the key is released
+			if ( wParam == VK_SNAPSHOT )
+				ScreenshotRequest();
+
 			if ( _InputTranslateKey(&ks, lParam, wParam) )
 				RsKeyboardEventHandler(rsKEYUP, &ks);
 
@@ -1452,6 +1456,10 @@ MainWndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 		case WM_SYSKEYUP:
 		{
 			RsKeyCodes ks;
+
+			// Windows only reports PrintScreen when the key is released
+			if ( wParam == VK_SNAPSHOT )
+				ScreenshotRequest();
 
 			if ( _InputTranslateKey(&ks, lParam, wParam) )
 				RsKeyboardEventHandler(rsKEYUP, &ks);

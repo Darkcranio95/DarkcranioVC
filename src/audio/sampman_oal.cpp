@@ -56,6 +56,7 @@
 #pragma pop_macro("Const")
 #endif
 #include "oal/stream.h"
+void ScreenshotShutterRelease(void);	// oal/stream.cpp
 
 #include "AudioManager.h"
 #include "Frontend.h"
@@ -396,6 +397,7 @@ SwitchAudioDevice()
 		return false;
 	}
 	alcMakeContextCurrent(oldContext);
+	ScreenshotShutterRelease();
 	for(int32 i = 0; i < MAX_STREAMS; i++) aStream[i]->ProviderTerm();
 	for(int32 i = 0; i < NUM_CHANNELS; i++) aChannel[i].ProviderTerm();
 	CChannel::DestroyChannels();
@@ -1148,6 +1150,7 @@ cSampleManager::Initialise(void)
 void
 cSampleManager::Terminate(void)
 {
+	ScreenshotShutterRelease();
 	for(int32 i = 0; i < MAX_STREAMS; i++) aStream[i]->Close();
 
 	for(int32 i = 0; i < NUM_CHANNELS; i++) aChannel[i].Term();

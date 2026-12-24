@@ -4510,6 +4510,12 @@ Press the~h~ ~k~~VEHICLE_HANDBRAKE~ button ~w~to apply the vehicle's ~h~handbrak
 [HELP26]
 Press the ~h~~k~~VEHICLE_ENTER_EXIT~ ~w~button to enter or exit a vehicle.
 
+[CLIMBH1]
+Face a wall or fence and press the ~h~~k~~PED_JUMPING~ ~w~button to ~h~climb~w~ it.
+
+[CLIMBH2]
+While hanging from a ledge, press the ~h~~k~~PED_JUMPING~ ~w~button again to ~h~pull yourself up~w~, or the ~h~~k~~VEHICLE_ENTER_EXIT~ ~w~button to let go.
+
 [HELP27]
 Press the ~h~~k~~VEHICLE_TURRETUP~~w~ button and the ~h~~k~~VEHICLE_TURRETDOWN~~w~ button, to shift your weight on a bike.
 

@@ -396,6 +396,7 @@ DoRWStuffEndOfFrame(void)
 	CDebug::DebugDisplayTextBuffer();
 	FlushObrsPrintfs();
 	RwCameraEndUpdate(Scene.camera);
+	ScreenshotEndOfFrame();
 	RsCameraShowRaster(Scene.camera);
 #ifndef MASTER
 	char s[48];
@@ -2030,6 +2031,7 @@ AppEventHandler(RsEvent event, void *param)
 
 		case rsRWTERMINATE:
 		{
+			ScreenshotShutdown();
 			Terminate3D();
 
 			return rsEVENTPROCESSED;

@@ -6068,6 +6068,12 @@ Premi il ~h~~k~~VEHICLE_HANDBRAKE~~w~ per tirare il freno a mano.
 [HELP26]
 Premi il ~h~~k~~VEHICLE_ENTER_EXIT~~w~ per entrare o uscire da un veicolo.
 
+[CLIMBH1]
+Mettiti di fronte a un muro o a una recinzione e premi il ~h~~k~~PED_JUMPING~~w~ per ~h~arrampicarti~w~.
+
+[CLIMBH2]
+Quando sei appeso a un bordo, premi di nuovo il ~h~~k~~PED_JUMPING~~w~ per ~h~tirarti su~w~, oppure il ~h~~k~~VEHICLE_ENTER_EXIT~~w~ per lasciare la presa.
+
 [HELP27]
 Premi il ~h~~k~~VEHICLE_TURRETUP~~w~ o ~h~~k~~VEHICLE_TURRETDOWN~~w~ per spostare il peso sulla moto.
 

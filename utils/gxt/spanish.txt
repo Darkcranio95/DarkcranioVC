@@ -5900,6 +5900,12 @@ Pulsa ~h~~k~~VEHICLE_HANDBRAKE~~w~ para usar el freno de mano del vehículo.
 [HELP26]
 Pulsa ~h~~k~~VEHICLE_ENTER_EXIT~~w~ para subir o bajar de un vehículo.
 
+[CLIMBH1]
+Colócate frente a un muro o una valla y pulsa ~h~~k~~PED_JUMPING~~w~ para ~h~trepar~w~.
+
+[CLIMBH2]
+Si estás colgado de un borde, pulsa ~h~~k~~PED_JUMPING~~w~ otra vez para ~h~subir~w~, o ~h~~k~~VEHICLE_ENTER_EXIT~~w~ para soltarte.
+
 [HELP27]
 Pulsa ~h~~k~~VEHICLE_TURRETUP~~w~ o ~h~~k~~VEHICLE_TURRETDOWN~~w~ para equilibrar tu peso en la moto.
 

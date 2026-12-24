@@ -6275,6 +6275,12 @@ Appuie sur la ~h~~k~~VEHICLE_HANDBRAKE~ ~w~ pour actionner le frein à main.
 [HELP26]
 Appuie sur la ~h~~k~~VEHICLE_ENTER_EXIT~ ~w~ pour monter ou sortir d'un véhicule.
 
+[CLIMBH1]
+Face à un mur ou une clôture, appuie sur la ~h~~k~~PED_JUMPING~ ~w~pour ~h~l'escalader~w~.
+
+[CLIMBH2]
+Quand tu es accroché à un rebord, appuie encore sur la ~h~~k~~PED_JUMPING~ ~w~pour ~h~te hisser~w~, ou sur la ~h~~k~~VEHICLE_ENTER_EXIT~ ~w~pour lâcher prise.
+
 [HELP27]
 Appuie sur ~h~~k~~VEHICLE_TURRETUP~~w~ ou ~h~~k~~VEHICLE_TURRETDOWN~~w~ pour déplacer ton poids sur une moto.
 

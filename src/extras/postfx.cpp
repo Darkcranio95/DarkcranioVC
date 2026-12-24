@@ -1,4 +1,15 @@
 #define WITHD3D
+#ifdef RW_D3D9
+// standard headers first: windows.h min/max macros break them
+#include <chrono>
+#include <future>
+#include <vector>
+#include <string>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <direct.h>
+#endif
 #include "common.h"
 
 #ifdef EXTENDED_COLOURFILTER
@@ -554,5 +565,307 @@ CPostFX::SmoothColor(uint32 red, uint32 green, uint32 blue, uint32 alpha)
 	AvgBlue /= NumValues;
 	AvgAlpha /= NumValues;
 }
+
+#endif
+
+// PrintScreen screenshot: saves a PNG to userfiles\screenshots, then shows the
+// picture shrinking into a postcard which holds and flies off to the right.
+#ifdef RW_D3D9
+
+#include "main.h"
+#include "FileMgr.h"
+#include "Frontend.h"
+#include "Sprite2d.h"
+#include "RwHelper.h"
+#include "src/lodepng/lodepng.h"
+
+#define SHOT_SHRINK_MS 300.0f
+#define SHOT_HOLD_MS 300.0f
+#define SHOT_FLY_MS 450.0f
+#define SHOT_CARD_HEIGHT 0.5f	// final card height, part of the screen height
+#define SHOT_TILT_DEGREES 6.0f	// final lean to the left
+
+// txd\screenshot_frame.png: width/height and where the picture goes in it
+#define SHOT_CARD_ASPECT (1280.0f/964.0f)
+#define SHOT_WIN_X 0.07367f
+#define SHOT_WIN_Y 0.27404f
+#define SHOT_WIN_W 0.85391f
+#define SHOT_WIN_H 0.63813f
+
+static bool shotRequested;
+static bool shotStarted;
+static bool shotFrameTried;
+static RwRaster *shotPicture;	// the grabbed frame
+static RwRaster *shotFrame;	// postcard around it
+static std::chrono::steady_clock::time_point shotStart;
+static std::vector<std::future<void>> shotWriters;
+
+void
+ScreenshotRequest(void)
+{
+	shotRequested = true;
+}
+
+static void
+ScreenshotDropPicture(void)
+{
+	if(shotPicture){
+		RwRasterDestroy(shotPicture);
+		shotPicture = nil;
+	}
+}
+
+// runs on its own thread, compressing a big picture takes a while
+static void
+ScreenshotWrite(std::vector<uint8> pixels, uint32 width, uint32 height, std::string path)
+{
+	uint8 *png = nil;
+	size_t size = 0;
+	if(lodepng_encode24(&png, &size, pixels.data(), width, height) == 0){
+		FILE *file = std::fopen(path.c_str(), "wb");
+		if(file){
+			std::fwrite(png, 1, size, file);
+			std::fclose(file);
+		}
+	}
+	std::free(png);
+}
+
+static std::string
+ScreenshotPath(void)
+{
+	std::string dir = CFileMgr::GetRootDirName();
+	dir += "userfiles";
+	_mkdir(dir.c_str());
+	dir += "\\screenshots";
+	_mkdir(dir.c_str());
+
+	const auto now = std::chrono::system_clock::now();
+	const std::time_t seconds = std::chrono::system_clock::to_time_t(now);
+	const int ms = (int)(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000);
+	char date[32], name[64];
+	std::strftime(date, sizeof(date), "%Y-%m-%d_%H-%M-%S", std::localtime(&seconds));
+	sprintf(name, "\\screenshot_%s-%03d.png", date, ms);
+	return dir + name;
+}
+
+static void
+ScreenshotSave(IDirect3DSurface9 *surface, const D3DSURFACE_DESC &desc)
+{
+	IDirect3DDevice9 *device = rw::d3d::d3ddevice;
+	IDirect3DSurface9 *memory = nil;
+	if(FAILED(device->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &memory, nil)))
+		return;
+
+	D3DLOCKED_RECT locked;
+	if(SUCCEEDED(device->GetRenderTargetData(surface, memory)) &&
+	   SUCCEEDED(memory->LockRect(&locked, nil, D3DLOCK_READONLY))){
+		std::vector<uint8> pixels(desc.Width * desc.Height * 3);
+		uint8 *out = pixels.data();
+		for(uint32 y = 0; y < desc.Height; y++){
+			const uint8 *in = (const uint8*)locked.pBits + y * locked.Pitch;
+			for(uint32 x = 0; x < desc.Width; x++, in += 4, out += 3){
+				out[0] = in[2];
+				out[1] = in[1];
+				out[2] = in[0];
+			}
+		}
+		memory->UnlockRect();
+
+		// forget the writers that are done
+		for(size_t i = 0; i < shotWriters.size(); )
+			if(shotWriters[i].wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+				shotWriters.erase(shotWriters.begin() + i);
+			else
+				i++;
+		shotWriters.push_back(std::async(std::launch::async, ScreenshotWrite,
+			std::move(pixels), (uint32)desc.Width, (uint32)desc.Height, ScreenshotPath()));
+	}
+	memory->Release();
+}
+
+// Copies the finished frame into a texture (this also resolves anti aliasing)
+static void
+ScreenshotGrab(void)
+{
+	IDirect3DDevice9 *device = rw::d3d::d3ddevice;
+	IDirect3DSurface9 *back = nil;
+	if(FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)))
+		return;
+	D3DSURFACE_DESC desc;
+	back->GetDesc(&desc);
+
+	ScreenshotDropPicture();
+	shotPicture = RwRasterCreate(desc.Width, desc.Height, 32, rwRASTERTYPECAMERATEXTURE | rwRASTERFORMAT888);
+	if(shotPicture){
+		rw::d3d::D3dRaster *native = GETD3DRASTEREXT(shotPicture);
+		IDirect3DSurface9 *surface = nil;
+		((IDirect3DTexture9*)native->texture)->GetSurfaceLevel(0, &surface);
+		if(surface && SUCCEEDED(device->StretchRect(back, nil, surface, nil, D3DTEXF_NONE))){
+			D3DSURFACE_DESC copy;
+			surface->GetDesc(&copy);
+			ScreenshotSave(surface, copy);
+			shotStarted = false;
+#ifdef AUDIO_OAL
+			ScreenshotShutterPlay(CFileMgr::GetRootDirName(), FrontEndMenuManager.m_PrefsSfxVolume / 127.0f);
+#endif
+		}else
+			ScreenshotDropPicture();
+		if(surface)
+			surface->Release();
+	}
+	back->Release();
+}
+
+static void
+ScreenshotLoadFrame(void)
+{
+	shotFrameTried = true;
+	std::string path = CFileMgr::GetRootDirName();
+	path += "txd\\screenshot_frame.png";
+	FILE *file = std::fopen(path.c_str(), "rb");
+	if(file == nil)
+		return;
+	std::fclose(file);
+
+	rw::Image *image = rw::readPNG(path.c_str());
+	if(image){
+		shotFrame = rw::Raster::createFromImage(image);
+		image->destroy();
+	}
+}
+
+// draws rect turned counterclockwise by angle around the pivot
+static void
+ScreenshotQuad(RwRaster *raster, const CRect &rect, float u0, float v0, float u1, float v1,
+	const CVector2D &pivot, float angle, const CRGBA &colour)
+{
+	static RwIm2DVertex vertices[4];
+	CSprite2d::SetVertices(vertices, rect, colour, colour, colour, colour, u0, v0, u1, v0, u0, v1, u1, v1);
+
+	const float s = Sin(angle), c = Cos(angle);
+	const float xs[4] = { rect.left, rect.right, rect.right, rect.left };
+	const float ys[4] = { rect.top, rect.top, rect.bottom, rect.bottom };
+	for(int i = 0; i < 4; i++){
+		const float dx = xs[i] - pivot.x;
+		const float dy = ys[i] - pivot.y;
+		RwIm2DVertexSetScreenX(&vertices[i], pivot.x + dx * c + dy * s);
+		RwIm2DVertexSetScreenY(&vertices[i], pivot.y - dx * s + dy * c);
+	}
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, raster);
+	RwIm2DRenderPrimitive(rwPRIMTYPETRIFAN, vertices, 4);
+}
+
+static void
+ScreenshotDraw(void)
+{
+	if(!shotStarted){
+		shotStart = std::chrono::steady_clock::now();
+		shotStarted = true;
+	}
+	const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - shotStart).count();
+	if(ms >= SHOT_SHRINK_MS + SHOT_HOLD_MS + SHOT_FLY_MS){
+		ScreenshotDropPicture();
+		return;
+	}
+	if(!shotFrameTried)
+		ScreenshotLoadFrame();
+
+	const float width = (float)RwRasterGetWidth(RwCameraGetRaster(Scene.camera));
+	const float height = (float)RwRasterGetHeight(RwCameraGetRaster(Scene.camera));
+
+	// where the card and the picture end up, in the middle of the screen
+	const float cardH = height * SHOT_CARD_HEIGHT;
+	const float cardW = cardH * SHOT_CARD_ASPECT;
+	const float winW = cardW * SHOT_WIN_W;
+	const float winH = cardH * SHOT_WIN_H;
+	const float winX = (width - cardW) * 0.5f + cardW * SHOT_WIN_X;
+	const float winY = (height - cardH) * 0.5f + cardH * SHOT_WIN_Y;
+
+	float t = Min(ms / SHOT_SHRINK_MS, 1.0f);
+	t = t * t * (3.0f - 2.0f * t);
+
+	// the picture starts as the full screen and shrinks into the window
+	float x = winX * t;
+	float y = winY * t;
+	const float w = width + (winW - width) * t;
+	const float h = height + (winH - height) * t;
+
+	// and then flies out on the right side (the extra is for the tilted corner)
+	float fly = Clamp((ms - SHOT_SHRINK_MS - SHOT_HOLD_MS) / SHOT_FLY_MS, 0.0f, 1.0f);
+	x += (width - (width - cardW) * 0.5f + cardH * 0.2f) * fly * fly * fly;
+
+	// trim the picture instead of squashing it when the screen is not 16:9
+	float cropU = 0.0f, cropV = 0.0f;
+	const float screenAspect = width / height;
+	const float winAspect = winW / winH;
+	if(screenAspect > winAspect)
+		cropU = (1.0f - winAspect / screenAspect) * 0.5f * t;
+	else
+		cropV = (1.0f - screenAspect / winAspect) * 0.5f * t;
+
+	DefinedState();
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+	RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void*)rwTEXTUREADDRESSCLAMP);
+
+	// the card is sized around the picture, so it closes in from the screen edges
+	const float kx = w / SHOT_WIN_W;
+	const float ky = h / SHOT_WIN_H;
+	const float cardX = x - SHOT_WIN_X * kx;
+	const float cardY = y - SHOT_WIN_Y * ky;
+	// card and picture lean over together while shrinking
+	const CVector2D pivot(cardX + kx * 0.5f, cardY + ky * 0.5f);
+	const float angle = DEGTORAD(SHOT_TILT_DEGREES) * t;
+	const CRGBA white(255, 255, 255, 255);
+	if(shotFrame)
+		ScreenshotQuad(shotFrame, CRect(cardX, cardY, cardX + kx, cardY + ky), 0.0f, 0.0f, 1.0f, 1.0f, pivot, angle, white);
+	else{
+		// frame file is missing: plain black border
+		const float border = h * 0.025f;
+		ScreenshotQuad(nil, CRect(x - border, y - border, x + w + border, y + h + border),
+			0.0f, 0.0f, 1.0f, 1.0f, pivot, angle, CRGBA(0, 0, 0, 255));
+	}
+	ScreenshotQuad(shotPicture, CRect(x, y, x + w, y + h), cropU, cropV, 1.0f - cropU, 1.0f - cropV, pivot, angle, white);
+
+	DefinedState();
+}
+
+// Call after the frame's last camera update and before it is shown
+void
+ScreenshotEndOfFrame(void)
+{
+	if(shotRequested){
+		shotRequested = false;
+		ScreenshotGrab();	// before the old card is drawn again
+	}
+	if(shotPicture && RwCameraBeginUpdate(Scene.camera)){
+		ScreenshotDraw();
+		RwCameraEndUpdate(Scene.camera);
+	}
+}
+
+void
+ScreenshotShutdown(void)
+{
+	shotWriters.clear();	// waits for files still being written
+	ScreenshotDropPicture();
+	if(shotFrame){
+		RwRasterDestroy(shotFrame);
+		shotFrame = nil;
+	}
+	shotFrameTried = false;
+}
+
+#else
+
+void ScreenshotRequest(void) {}
+void ScreenshotEndOfFrame(void) {}
+void ScreenshotShutdown(void) {}
 
 #endif

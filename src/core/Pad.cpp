@@ -1850,6 +1850,33 @@ void CPad::UpdatePads(void)
 	CapturePad(0);
 #endif
 
+	// Share / Create / View / Back button of a controller: held down takes a screenshot,
+	// a short tap reaches the game when the button is released (camera change and so on),
+	// so a screenshot does not change the camera. Uses the raw controller state only,
+	// the keyboard does not go through here.
+	for ( int i = 0; i < 2; i++ ) {
+		static bool holding[2];
+		static bool taken[2];
+		static uint32 holdStart[2];
+		CControllerState &joy = GetPad(i)->PCTempJoyState;
+		const uint32 now = CTimer::GetTimeInMillisecondsPauseMode();
+		if ( joy.Select ) {
+			if ( !holding[i] ) {
+				holding[i] = true;
+				taken[i] = false;
+				holdStart[i] = now;
+			} else if ( !taken[i] && now - holdStart[i] >= 600 ) {
+				taken[i] = true;
+				ScreenshotRequest();
+			}
+			joy.Select = 0;
+		} else if ( holding[i] ) {
+			holding[i] = false;
+			if ( !taken[i] && now - holdStart[i] < 600 )
+				joy.Select = 255;	// tap, now it counts
+		}
+	}
+
 	// Improve keyboard input latency part 1
 #ifdef FIX_BUGS
 	OldKeyState = NewKeyState;
