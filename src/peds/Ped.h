@@ -669,6 +669,7 @@ public:
 	static bool bClimbingOnVehicles;
 	static bool bClimbingPeds;
 	static float maxPossibleClimbingHeight;
+	static float GetJumpForce(void) { return bEnableClimbing ? 9.31f : 8.5f; }	// 1.2x as high with climbing
 	static float maxPossibleCheckHeightForPeds;
 	static float maxHighClimbingHeight;
 	static float highClimbingOffsetSpeed;
@@ -708,6 +709,25 @@ public:
 	float climbingGlideTime;
 	float climbingGlideDuration;
 
+	// Moving sideways while hanging
+	CVector climbingLedgePoint;	// edge of the wall in front of the ped, or top of the fence
+	CVector climbingLedgeNormal;	// away from the wall, flat
+	float climbingLedgeHeading;
+	int8 climbingShimmyDir;		// -1 left, 1 right, 0 hanging still
+	int8 climbingShimmyWanted;	// where the stick was pushed to, kept until it is let go or turned
+	float climbingShimmyStick;	// angle of the stick at that moment
+	bool bHasClimbingShimmied;	// no longer where the climb started
+
+	// Going around a corner of the wall while hanging
+	int8 climbingCorner;		// CLIMBING_CORNER_*
+	float climbingCornerLength;	// seconds
+	float climbingCornerTime;
+	CVector climbingCornerPoint;	// where both edges meet
+	CVector climbingCornerFrom, climbingCornerTo;	// positions of the ped
+	float climbingCornerSweep;	// outer one: angle to go around the corner point
+	float climbingCornerHeading, climbingCornerTurn;	// start and change
+	CVector climbingCornerLedge, climbingCornerNormal;	// the new edge
+
 	float m_tJumpAllowedTimer;
 #endif
 
@@ -742,6 +762,16 @@ public:
 
 	void StartClimbingGlide(const CVector& startPosition, float startHeading);
 	float GetClimbingGlideLeft(void) const;
+
+	void ProcessClimbingShimmy(void);
+	bool FindClimbingLedge(const CVector& from, const CVector& out, CVector& point, CVector& normal);
+	void SetClimbingLedge(const CVector& point, const CVector& normal);
+	void SetClimbingShimmyAnim(int8 dir);
+	void SetClimbingHangingAnim(AnimationId animId);
+	bool StartClimbingCorner(int8 dir, bool isOuter);
+	bool ProcessClimbingCorner(void);
+	CVector GetClimbingCornerPosition(float progress) const;
+	bool IsClimbingPullFree(void);
 #endif
 
 	void DeleteRwObject();

@@ -61,7 +61,7 @@ CVector2D CPed::ms_vec2DFleePosition;
 bool CPed::bClimbingInInteriors = false;
 bool CPed::bClimbingOnVehicles = false;
 bool CPed::bClimbingPeds = true;
-float CPed::maxPossibleClimbingHeight = 2.25f;
+float CPed::maxPossibleClimbingHeight = 2.75f;	// from 0.8 m above the ground
 float CPed::maxPossibleCheckHeightForPeds = 2.85f;
 float CPed::maxHighClimbingHeight = 1.5f;
 float CPed::highClimbingOffsetSpeed = 3.0f;
@@ -69,6 +69,33 @@ float CPed::highClimbingOffsetSpeed = 3.0f;
 #define CLIMBING_BLEND_TIME 0.15f	// seconds to blend from one climbing animation to the next
 #define CLIMBING_GLIDE_SPEED 4.5f	// average speed to the climbing start position
 #define CLIMBING_GLIDE_MAX_TIME 0.3f
+#define CLIMBING_SHIMMY_SPEED 0.56f	// goes with CLIMB_shimmy_L/R, 0.42 m in 0.75 s
+#define CLIMBING_SHIMMY_REACH 0.3f	// from the middle of the ped to the hand in front
+#define CLIMBING_SHIMMY_STEP 0.2f	// biggest change in height of the ledge
+
+enum { CLIMBING_CORNER_NONE, CLIMBING_CORNER_OUTER, CLIMBING_CORNER_INNER };
+#define CLIMBING_SHIMMY_CORNER 2	// climbingShimmyDir during a corner, neither left nor right
+
+// These go with the CLIMB_corner* animations, the hands are placed for this path.
+// There is one for turns of about 45, 90 and 135 degrees each.
+static const struct {
+	float moveStart, moveEnd;	// part of the time in which the body moves
+	float time[3];
+	const char* names[3][2];	// left, right
+	AnimationId anims[3][2];
+} aClimbingCorners[] = {
+	{},
+	{ 0.18f, 0.78f, { 1.25f, 1.5f, 1.8f },
+		{ { "CLIMB_corner45_out_L", "CLIMB_corner45_out_R" }, { "CLIMB_corner_out_L", "CLIMB_corner_out_R" }, { "CLIMB_corner135_out_L", "CLIMB_corner135_out_R" } },
+		{ { ANIM_STD_CLIMBING_CORNER45_OUT_L, ANIM_STD_CLIMBING_CORNER45_OUT_R }, { ANIM_STD_CLIMBING_CORNER_OUT_L, ANIM_STD_CLIMBING_CORNER_OUT_R },
+			{ ANIM_STD_CLIMBING_CORNER135_OUT_L, ANIM_STD_CLIMBING_CORNER135_OUT_R } } },
+	{ 0.15f, 0.80f, { 0.95f, 1.1f, 1.4f },
+		{ { "CLIMB_corner45_in_L", "CLIMB_corner45_in_R" }, { "CLIMB_corner_in_L", "CLIMB_corner_in_R" }, { "CLIMB_corner135_in_L", "CLIMB_corner135_in_R" } },
+		{ { ANIM_STD_CLIMBING_CORNER45_IN_L, ANIM_STD_CLIMBING_CORNER45_IN_R }, { ANIM_STD_CLIMBING_CORNER_IN_L, ANIM_STD_CLIMBING_CORNER_IN_R },
+			{ ANIM_STD_CLIMBING_CORNER135_IN_L, ANIM_STD_CLIMBING_CORNER135_IN_R } } }
+};
+#define CLIMBING_CORNER_MIN_TURN 30.0f	// below that it is still moving sideways
+#define CLIMBING_CORNER_MAX_TURN 145.0f
 
 static CAnimBlendAssociation*
 ClimbingFadeIn(RpClump *clump, AnimationId animId)
@@ -441,6 +468,15 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 	climbingGlideHeading = 0.0f;
 	climbingGlideTime = 0.0f;
 	climbingGlideDuration = 0.0f;
+	climbingLedgePoint = CVector(0.0f, 0.0f, 0.0f);
+	climbingLedgeNormal = CVector(0.0f, 0.0f, 0.0f);
+	climbingLedgeHeading = 0.0f;
+	climbingShimmyDir = 0;
+	climbingShimmyWanted = 0;
+	climbingShimmyStick = 0.0f;
+	climbingCorner = CLIMBING_CORNER_NONE;
+	climbingCornerTime = climbingCornerLength = 0.0f;
+	bHasClimbingShimmied = false;
 
 	m_tJumpAllowedTimer = 0.0f;
 #endif
@@ -2218,7 +2254,11 @@ CPed::ProcessControl(void)
 
 		if (bIsClimbingIdle) {
 			CPad* pad0 = CPad::GetPad(0);
-			if (!IsPlayer() || (pad0->JumpJustDown() && IsPlayer())) {
+			if (IsPlayer())
+				ProcessClimbingShimmy();
+
+			if (!IsPlayer() || (pad0->JumpJustDown() && IsPlayer() && climbingCorner == CLIMBING_CORNER_NONE && IsClimbingPullFree())) {
+				climbingShimmyDir = 0;
 				bIsClimbingIdle = false;
 				bIsClimbingPull = true;
 
@@ -2237,7 +2277,8 @@ CPed::ProcessControl(void)
 		CVector distance;
 		float speed;
 		if (bIsClimbingHighJump || bIsClimbingIdle) {
-			speed = highClimbingOffsetSpeed;
+			speed = climbingCorner != CLIMBING_CORNER_NONE ? 10.0f :	// the path sets the pace there
+				bHasClimbingShimmied ? 1.2f : highClimbingOffsetSpeed;
 			distance = newClimbingIdlePosition - currentPedPosition;
 		}
 		else if (bIsClimbingPull) {
@@ -2259,17 +2300,17 @@ CPed::ProcessControl(void)
 		float deltaSeconds = CTimer::GetTimeStepInSeconds();
 		float deltaSpeed = deltaSeconds * speed;
 
-		if (distanceMagnitude > 0.1f) {
-			if (bIsClimbingIdle) {
+		if (bIsClimbingIdle) {
+			const bool isMoving = distanceMagnitude > 0.1f || climbingShimmyDir != 0;
+			if (isMoving)
 				m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
-				bUsesCollision = 0;
-			}
+			bUsesCollision = !isMoving;
+		}
 
+		// hanging goes all the way to the ledge, the same place as when moving sideways
+		if (distanceMagnitude > (bIsClimbingHighJump || bIsClimbingIdle ? 0.002f : 0.1f)) {
 			CVector deltaNormal = distance / distanceMagnitude;
 			currentPedPosition += deltaNormal * Min(deltaSpeed, distanceMagnitude);
-		}
-		else if (bIsClimbingIdle) {
-			bUsesCollision = 1;
 		}
 
 		climbingGlideTime = Min(climbingGlideTime + deltaSeconds, climbingGlideDuration);
@@ -9965,7 +10006,7 @@ CPed::FinishLaunchCB(CAnimBlendAssociation *animAssoc, void *arg)
 	}
 
 	if (ped->IsPlayer() || ped->m_pedInObjective && ped->m_pedInObjective->IsPlayer())
-		ped->ApplyMoveForce(0.0f, 0.0f, 8.5f);
+		ped->ApplyMoveForce(0.0f, 0.0f, GetJumpForce());
 	else
 		ped->ApplyMoveForce(0.0f, 0.0f, 4.5f);
 	
@@ -10641,6 +10682,28 @@ bool CPed::CheckPotentialClimbingTheFencePlaceFind(CColPoint& hitForwardPoint, C
 		}
 	}
 
+	// The steps above get bigger with the height, over 20 cm on high fences.
+	// Go on in small ones to the real top.
+	if (IsPreviousSideFenceFind) {
+		CEntity* hitEntity;
+		CColPoint hitPoint;
+		const float lastHitZ = hitForwardPoint.point.z;
+
+		for (float z = 0.02f; z < 0.4f; z += 0.02f) {
+			CVector onFence(hitForwardPoint.point.x, hitForwardPoint.point.y, lastHitZ + z);
+
+			if (!CWorld::ProcessLineOfSight(onFence - hitForwardPoint.normal * 0.15f, onFence + hitForwardPoint.normal * 0.15f, hitPoint, hitEntity, true, false, false, true, false, false)
+				&& !CWorld::ProcessLineOfSight(onFence + hitForwardPoint.normal * 0.15f, onFence - hitForwardPoint.normal * 0.15f, hitPoint, hitEntity, true, false, false, true, false, false))
+				break;
+
+			hitForwardPoint.point.z = onFence.z;
+		}
+
+		hitJumpBPoint.point.z = hitForwardPoint.point.z;
+		if (IsClimbingHeightHigherThanHigh(hitForwardPoint.point.z, startHitForwardPointZ))
+			bIsClimbingHighJump = true;
+	}
+
 	return IsPreviousSideFenceFind;
 }
 
@@ -10717,7 +10780,339 @@ void CPed::StartClimbing(CColPoint& hitForwardPoint, CColPoint& hitBackwardPoint
 		}
 	}
 
+	climbingShimmyDir = 0;
+	climbingShimmyWanted = 0;
+	climbingCorner = CLIMBING_CORNER_NONE;
+	bHasClimbingShimmied = false;
+	climbingLedgePoint = bIsClimbingJumpB ? hitForwardPoint.point : CVector(hitForwardPoint.point.x, hitForwardPoint.point.y, hitBackwardPoint.point.z);
+	climbingLedgeNormal = CVector(hitForwardPoint.normal.x, hitForwardPoint.normal.y, 0.0f);
+	climbingLedgeNormal.Normalise();
+	climbingLedgeHeading = m_fRotationCur;
+
 	StartClimbingGlide(startPosition, startHeading);
+}
+
+// Is there something to hold on to around this point? It is on the ledge line,
+// the result is the exact place on the wall or fence there. out points away from it.
+bool CPed::FindClimbingLedge(const CVector& from, const CVector& out, CVector& point, CVector& normal)
+{
+	CColPoint hit;
+	CEntity* entity;
+	const CVector up(0.0f, 0.0f, 1.0f);
+	float height = 0.0f;
+
+	if (bIsClimbingJumpB) {
+		// fence: the highest line that still hits it
+		bool found = false;
+		for (float z = CLIMBING_SHIMMY_STEP + 0.05f; z > -CLIMBING_SHIMMY_STEP - 0.01f; z -= 0.05f) {
+			// some fences can only be hit from one side
+			if (!CWorld::ProcessLineOfSight(from + out * 0.5f + up * z, from - out * 0.4f + up * z, hit, entity, true, bClimbingOnVehicles, false, true, false, false)
+				&& !CWorld::ProcessLineOfSight(from - out * 0.4f + up * z, from + out * 0.5f + up * z, hit, entity, true, bClimbingOnVehicles, false, true, false, false))
+				continue;
+			if (z > CLIMBING_SHIMMY_STEP + 0.01f)
+				return false;	// goes on upwards
+			height = Abs(z) < 0.01f ? 0.0f : z;
+			found = true;
+			break;
+		}
+		if (!found)
+			return false;
+	} else {
+		// wall: hit the side just below the edge, nothing right above it
+		if (!CWorld::ProcessLineOfSight(from + out * 0.5f - up * 0.12f, from - out * 0.4f - up * 0.12f, hit, entity, true, bClimbingOnVehicles, false, true, false, false)
+			&& !CWorld::ProcessLineOfSight(from + out * 0.5f - up * 0.3f, from - out * 0.4f - up * 0.3f, hit, entity, true, bClimbingOnVehicles, false, true, false, false))
+			return false;
+	}
+	if (!entity || !entity->HasClimbable())
+		return false;
+
+	normal = CVector(hit.normal.x, hit.normal.y, 0.0f);
+	if (normal.Magnitude() < 0.7f)
+		return false;
+	normal.Normalise();
+	if (DotProduct(normal, out) < 0.0f)
+		normal = -normal;
+	if (DotProduct(normal, out) < 0.8f)
+		return false;	// a corner
+	point = CVector(hit.point.x, hit.point.y, from.z + height);
+
+	if (!bIsClimbingJumpB) {
+		CColPoint top;
+		const CVector above = point - normal * 0.25f;
+		if (!CWorld::ProcessLineOfSight(above + up * 0.6f, above - up * 0.4f, top, entity, true, bClimbingOnVehicles, false, true, false, false)
+			|| !entity || !entity->HasClimbable() || top.normal.z < 0.8f
+			|| Abs(top.point.z - from.z) > CLIMBING_SHIMMY_STEP)
+			return false;
+		point.z = top.point.z;
+		// room for the hands
+		if (!CWorld::GetIsLineOfSightClear(point + normal * 0.4f + up * 0.2f, above + up * 0.2f, true, true, false, true, false, false, false))
+			return false;
+	}
+	return true;
+}
+
+// Left and right while hanging, as seen by the camera
+void CPed::ProcessClimbingShimmy(void)
+{
+	int8 dir = 0;
+	CPad* pad = CPad::GetPad(0);
+	const float leftRight = pad->GetPedWalkLeftRight();
+	const float upDown = pad->GetPedWalkUpDown();
+	const CVector right(-climbingLedgeNormal.y, climbingLedgeNormal.x, 0.0f);
+
+	if (climbingCorner != CLIMBING_CORNER_NONE) {
+		// no way back in the middle, but remember when the stick is let go or turned
+		if (Sqrt(leftRight * leftRight + upDown * upDown) <= 50.0f
+			|| Abs(CGeneral::LimitRadianAngle(CGeneral::GetRadianAngleBetweenPoints(0.0f, 0.0f, -leftRight, upDown) - climbingShimmyStick)) > DEGTORAD(60.0f))
+			climbingShimmyWanted = 0;
+		if (ProcessClimbingCorner())
+			return;
+		dir = climbingShimmyWanted;	// done, go on without a stop
+	} else if (Sqrt(leftRight * leftRight + upDown * upDown) > 50.0f) {
+		// The camera only decides at the start. Looking around while holding
+		// the stick must not stop or turn the ped.
+		const float stick = CGeneral::GetRadianAngleBetweenPoints(0.0f, 0.0f, -leftRight, upDown);
+		if (climbingShimmyWanted == 0 || Abs(CGeneral::LimitRadianAngle(stick - climbingShimmyStick)) > DEGTORAD(60.0f)) {
+			const float heading = stick - TheCamera.Orientation;
+			const float along = -Sin(heading) * right.x + Cos(heading) * right.y;
+			climbingShimmyWanted = Abs(along) > 0.6f ? (along > 0.0f ? 1 : -1) : 0;
+			climbingShimmyStick = stick;
+		}
+		if (climbingGlideTime >= climbingGlideDuration && (newClimbingIdlePosition - GetPosition()).Magnitude() < (bHasClimbingShimmied ? 0.4f : 0.15f))
+			dir = climbingShimmyWanted;
+	} else
+		climbingShimmyWanted = 0;
+
+	if (dir != 0) {
+		// the corner may have changed the edge since the start of this function
+		const CVector side = CVector(-climbingLedgeNormal.y, climbingLedgeNormal.x, 0.0f) * (float)dir;
+		const float step = CLIMBING_SHIMMY_SPEED * CTimer::GetTimeStepInSeconds();
+		const CVector up(0.0f, 0.0f, 1.0f);
+		CVector point, normal, handPoint, handNormal;
+
+		// a hold for the middle and for the hand in front, and no wall in the way of the body
+		if (FindClimbingLedge(climbingLedgePoint + side * step, climbingLedgeNormal, point, normal)
+			&& FindClimbingLedge(climbingLedgePoint + side * (step + CLIMBING_SHIMMY_REACH), climbingLedgeNormal, handPoint, handNormal)
+			&& CWorld::GetIsLineOfSightClear(newClimbingIdlePosition + up * 0.5f, newClimbingIdlePosition + up * 0.5f + side * 0.5f, true, true, false, true, false, false, false)
+			&& CWorld::GetIsLineOfSightClear(newClimbingIdlePosition - up * 0.5f, newClimbingIdlePosition - up * 0.5f + side * 0.5f, true, true, false, true, false, false, false)) {
+
+			SetClimbingLedge(point, normal);
+		} else if (StartClimbingCorner(dir, false) || StartClimbingCorner(dir, true)) {
+			return;
+		} else
+			dir = 0;
+	}
+	SetClimbingShimmyAnim(dir);
+
+	// turn along with a curved wall
+	if (bHasClimbingShimmied) {
+		const float turn = CGeneral::LimitRadianAngle(climbingLedgeHeading - climbingGlideHeading);
+		const float maxTurn = 3.0f * CTimer::GetTimeStepInSeconds();
+		climbingGlideHeading = CGeneral::LimitRadianAngle(climbingGlideHeading + Clamp(turn, -maxTurn, maxTurn));
+	}
+}
+
+void CPed::SetClimbingLedge(const CVector& point, const CVector& normal)
+{
+	const CVector up(0.0f, 0.0f, 1.0f);
+
+	climbingLedgePoint = point;
+	climbingLedgeNormal = normal;
+	climbingLedgeHeading = (-normal).Heading();
+	bHasClimbingShimmied = true;
+
+	// same places as in StartClimbing
+	if (bIsClimbingJumpB) {
+		newClimbingIdlePosition = point + normal * 0.325f - up * 1.05f;
+		correctedClimbingStandPosition = point + normal * 0.4f;
+		newClimbingJumpBPosition = point - normal * 5.0f;
+	} else {
+		newClimbingIdlePosition = point + normal * 0.35f - up * 1.05f;
+		correctedClimbingStandPosition = point + normal * 0.35f - up * 0.1f;
+		newClimbingPosition = point - normal * 0.25f + up;
+	}
+}
+
+// The edge ends or runs into another wall. Is there one to go on with around the corner?
+bool CPed::StartClimbingCorner(int8 dir, bool isOuter)
+{
+	const int8 corner = isOuter ? CLIMBING_CORNER_OUTER : CLIMBING_CORNER_INNER;
+	const CVector up(0.0f, 0.0f, 1.0f);
+	const CVector normal = climbingLedgeNormal;
+	const CVector side = CVector(-normal.y, normal.x, 0.0f) * (float)dir;
+
+	// Outer: look back at the end of the wall from behind it.
+	// Inner: look ahead for the wall in the way, in front of this one.
+	const CVector base = climbingLedgePoint - up * 0.12f;
+	const CVector from = isOuter ? base + side * 0.9f - normal * 0.35f : base + normal * 0.35f;
+	const CVector to = isOuter ? base - normal * 0.35f - side * 0.4f : base + normal * 0.35f + side * 0.9f;
+	CColPoint hit;
+	CEntity* entity;
+	bool found = CWorld::ProcessLineOfSight(from, to, hit, entity, true, bClimbingOnVehicles, false, true, false, false);
+	if (!found && bIsClimbingJumpB)
+		found = CWorld::ProcessLineOfSight(to, from, hit, entity, true, bClimbingOnVehicles, false, true, false, false);
+	if (!found || !entity || !entity->HasClimbable())
+		return false;
+
+	CVector newNormal(hit.normal.x, hit.normal.y, 0.0f);
+	if (newNormal.Magnitude() < 0.7f)
+		return false;
+	newNormal.Normalise();
+
+	// The new edge has to lead past the end of this wall, or away from it at an inner corner.
+	// Then the normal is on the right side, fences have only one sometimes.
+	CVector along = CVector(-newNormal.y, newNormal.x, 0.0f) * (float)dir;
+	if (DotProduct(along, isOuter ? -normal : normal) < 0.0f) {
+		if (!bIsClimbingJumpB)
+			return false;
+		newNormal = -newNormal;
+		along = -along;
+	}
+
+	const float turn = RADTODEG(Acos(Clamp(DotProduct(newNormal, normal), -1.0f, 1.0f)));
+	if (turn < CLIMBING_CORNER_MIN_TURN || turn > CLIMBING_CORNER_MAX_TURN)
+		return false;
+
+	// where the two edges meet
+	const float distance = DotProduct(hit.point - climbingLedgePoint, newNormal) / DotProduct(side, newNormal);
+	if (distance < 0.02f || distance > 1.1f)
+		return false;
+	const CVector cornerPoint = climbingLedgePoint + side * distance;
+
+	// A place for the middle on the new edge, and for the hand further on.
+	// In sharp inner corners the body needs more distance to the first wall.
+	const float turnRad = DEGTORAD(turn);
+	const float place = isOuter ? 0.34f : Max(0.34f, 0.52f - 0.35f * Cos(turnRad) / Sin(turnRad));
+	CVector ledge, ledgeNormal, handPoint, handNormal;
+	if (!FindClimbingLedge(cornerPoint + along * place, newNormal, ledge, ledgeNormal)
+		|| !FindClimbingLedge(cornerPoint + along * (place + CLIMBING_SHIMMY_REACH), newNormal, handPoint, handNormal))
+		return false;
+
+	const int size = turn < 67.5f ? 0 : turn < 112.5f ? 1 : 2;
+	// stop at corners with an older ped.ifp
+	if (!CAnimManager::GetAnimation(aClimbingCorners[corner].names[size][dir > 0], CAnimManager::GetAnimationBlock("ped")))
+		return false;
+
+	climbingCorner = corner;
+	climbingCornerPoint = cornerPoint;
+	climbingCornerFrom = newClimbingIdlePosition;
+	climbingCornerTo = ledge + ledgeNormal * (bIsClimbingJumpB ? 0.325f : 0.35f) - up * 1.05f;
+	climbingCornerLedge = ledge;
+	climbingCornerNormal = ledgeNormal;
+	climbingCornerHeading = climbingGlideHeading;
+	climbingCornerTurn = CGeneral::LimitRadianAngle((-ledgeNormal).Heading() - climbingGlideHeading);
+
+	// Around the outside, never through the wall. To the right that is counterclockwise.
+	const CVector start = climbingCornerFrom - cornerPoint;
+	const CVector end = climbingCornerTo - cornerPoint;
+	climbingCornerSweep = Atan2(end.y, end.x) - Atan2(start.y, start.x);
+	while (climbingCornerSweep < 0.0f) climbingCornerSweep += TWOPI;
+	while (climbingCornerSweep >= TWOPI) climbingCornerSweep -= TWOPI;
+	if (dir < 0)
+		climbingCornerSweep -= TWOPI;
+
+	// room for the body on the way
+	for (float progress = 0.25f; progress < 1.1f; progress += 0.25f) {
+		const CVector position = GetClimbingCornerPosition(progress);
+		for (float z = -0.55f; z < 0.6f; z += 0.55f) {
+			if (CWorld::TestSphereAgainstWorld(position + up * z, 0.2f, this, true, true, false, true, false, false)) {
+				climbingCorner = CLIMBING_CORNER_NONE;
+				return false;
+			}
+		}
+	}
+
+	climbingCornerTime = 0.0f;
+	climbingCornerLength = aClimbingCorners[corner].time[size];
+	climbingShimmyDir = CLIMBING_SHIMMY_CORNER;
+	bHasClimbingShimmied = true;
+	SetClimbingHangingAnim(aClimbingCorners[corner].anims[size][dir > 0]);
+	return true;
+}
+
+// progress 0..1 of the way, not of the time
+CVector CPed::GetClimbingCornerPosition(float progress) const
+{
+	CVector position = climbingCornerFrom + (climbingCornerTo - climbingCornerFrom) * progress;
+	if (climbingCorner == CLIMBING_CORNER_OUTER) {
+		const CVector start = climbingCornerFrom - climbingCornerPoint;
+		const float startRadius = start.Magnitude2D();
+		const float radius = startRadius + ((climbingCornerTo - climbingCornerPoint).Magnitude2D() - startRadius) * progress;
+		const float angle = Atan2(start.y, start.x) + climbingCornerSweep * progress;
+		position.x = climbingCornerPoint.x + radius * Cos(angle);
+		position.y = climbingCornerPoint.y + radius * Sin(angle);
+	}
+	return position;
+}
+
+// false when the ped has arrived
+bool CPed::ProcessClimbingCorner(void)
+{
+	climbingCornerTime += CTimer::GetTimeStepInSeconds();
+
+	const float time = climbingCornerTime / climbingCornerLength;
+	if (time >= 1.0f) {
+		climbingCorner = CLIMBING_CORNER_NONE;
+		SetClimbingLedge(climbingCornerLedge, climbingCornerNormal);
+		climbingGlideHeading = climbingLedgeHeading;
+		return false;
+	}
+
+	const float moveStart = aClimbingCorners[climbingCorner].moveStart;
+	const float t = Clamp((time - moveStart) / (aClimbingCorners[climbingCorner].moveEnd - moveStart), 0.0f, 1.0f);
+	const float progress = t * t * (3.0f - 2.0f * t);
+	newClimbingIdlePosition = GetClimbingCornerPosition(progress);
+	climbingGlideHeading = CGeneral::LimitRadianAngle(climbingCornerHeading + climbingCornerTurn * progress);
+	return true;
+}
+
+void CPed::SetClimbingShimmyAnim(int8 dir)
+{
+	if (dir == climbingShimmyDir)
+		return;
+
+	// not there with an older ped.ifp, keep the hanging one then
+	static int hasAnims = -1;
+	if (hasAnims < 0) {
+		CAnimBlock* block = CAnimManager::GetAnimationBlock("ped");
+		hasAnims = CAnimManager::GetAnimation("CLIMB_shimmy_L", block) && CAnimManager::GetAnimation("CLIMB_shimmy_R", block);
+	}
+	climbingShimmyDir = dir;
+	if (hasAnims)
+		SetClimbingHangingAnim(dir < 0 ? ANIM_STD_CLIMBING_SHIMMY_L : dir > 0 ? ANIM_STD_CLIMBING_SHIMMY_R : ANIM_STD_CLIMBING_IDLE);
+}
+
+// Hanging still, moving sideways or going around a corner: one of them at a time
+void CPed::SetClimbingHangingAnim(AnimationId animId)
+{
+	if (currentClimbingIdleAnim) {
+		ClimbingFadeOut(currentClimbingIdleAnim);
+		currentClimbingIdleAnim->flags |= ASSOC_DELETEFADEDOUT;
+	}
+
+	CAnimBlendAssociation* assoc = RpAnimBlendClumpGetAssociation(GetClump(), animId);
+	if (assoc) {
+		assoc->blendDelta = 1.0f / CLIMBING_BLEND_TIME;	// still fading out from before
+		if (!assoc->IsRepeating())
+			assoc->Start(0.0f);
+	} else
+		assoc = ClimbingFadeIn(GetClump(), animId);
+	currentClimbingIdleAnim = assoc;
+}
+
+// Only the place where the climb started has been checked
+bool CPed::IsClimbingPullFree(void)
+{
+	if (!bHasClimbingShimmied)
+		return true;
+
+	if (bIsClimbingJumpB)
+		return !CWorld::TestSphereAgainstWorld(climbingLedgePoint - climbingLedgeNormal + CVector(0.0f, 0.0f, 0.25f), 0.5f, this, true, true, true, true, true, false)
+			&& !CWorld::TestSphereAgainstWorld(climbingLedgePoint + CVector(0.0f, 0.0f, 0.55f), 0.5f, this, true, true, true, true, true, false);
+
+	CColPoint place;
+	place.point = climbingLedgePoint - climbingLedgeNormal * 0.25f;
+	return CheckClimbingPlaceFree(place);
 }
 
 // The ped has been put to where the climb starts. Bring it back to where it came
@@ -10779,6 +11174,9 @@ void CPed::EndClimbing(bool bIsCancel)
 		bIsClimbingIdle = false;
 		bIsClimbingPull = false;
 		bIsClimbingJumpB = false;
+		climbingShimmyDir = 0;
+		climbingCorner = CLIMBING_CORNER_NONE;
+		bHasClimbingShimmied = false;
 		currentClimbingStandAnim = nullptr;
 		currentClimbingIdleAnim = nullptr;
 		currentClimbingJumpBAnim = nullptr;

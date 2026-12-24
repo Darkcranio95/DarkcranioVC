@@ -507,7 +507,7 @@ void CPlayerPed::JumpOutOfWater(void)
 	bIsInTheAir = true;
 	m_fRotationDest = m_fRotationCur;
 	m_vecMoveSpeed = GetForward() * 0.04f;
-	ApplyMoveForce(0.0f, 0.0f, 8.5f);	// same as the jump on land
+	ApplyMoveForce(0.0f, 0.0f, GetJumpForce());	// same as the jump on land
 	currentJumpGlideAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_JUMP_GLIDE, 8.0f);
 }
 #endif
@@ -608,12 +608,14 @@ bool CPlayerPed::IsDoomMode(void)
 }
 #endif
 
+#define SPRINT_STAMINA_MULT 1.5f	// sprint this many times as long
+
 void
-CPlayerPed::UseSprintEnergy(void)
+CPlayerPed::UseSprintEnergy(void)	// running and swimming
 {
 	if (m_fCurrentStamina > -150.0f && !CWorld::Players[CWorld::PlayerInFocus].m_bInfiniteSprint
 		&& !m_bAdrenalineActive) {
-		m_fCurrentStamina = m_fCurrentStamina - CTimer::GetTimeStep();
+		m_fCurrentStamina = m_fCurrentStamina - CTimer::GetTimeStep() / SPRINT_STAMINA_MULT;
 		m_fStaminaProgress = m_fStaminaProgress + CTimer::GetTimeStep();
 	}
 

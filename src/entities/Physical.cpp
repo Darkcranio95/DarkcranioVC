@@ -2160,11 +2160,25 @@ CPhysical::CheckCollision_SimpleCar(void)
 
 float PHYSICAL_SHIFT_SPEED_DAMP = 0.707f;
 
+#ifdef CLIMBING
+// The climbing code places the ped itself. Its collision is only there to be hit
+// by bullets, the wall must not push it away from the ledge.
+static bool
+IsClimbingPed(CPhysical *ent)
+{
+	return ent->IsPed() && ((CPed*)ent)->bIsClimbing && ((CPed*)ent)->m_nPedState == PED_CLIMBING;
+}
+#endif
+
 void
 CPhysical::ProcessShift(void)
 {
 	m_fDistanceTravelled = 0.0f;
+#ifdef CLIMBING
+	if(GetStatus() == STATUS_SIMPLE || IsClimbingPed(this)){
+#else
 	if(GetStatus() == STATUS_SIMPLE){
+#endif
 		bIsStuck = false;
 		bIsInSafePosition = true;
 		RemoveAndAdd();
@@ -2245,7 +2259,11 @@ CPhysical::ProcessCollision(void)
 	m_bIsVehicleBeingShifted = false;
 	bSkipLineCol = false;
 
+#ifdef CLIMBING
+	if(!bUsesCollision || IsClimbingPed(this)){
+#else
 	if(!bUsesCollision){
+#endif
 		bIsStuck = false;
 		bIsInSafePosition = true;
 		RemoveAndAdd();
