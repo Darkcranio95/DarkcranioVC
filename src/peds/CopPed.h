@@ -51,4 +51,15 @@ public:
 
 VALIDATE_SIZE(CCopPed, 0x62C);
 
+// What the police know about where the player is. Shared by all of them.
+namespace CopSight
+{
+	void Update(void);
+	void Remember(void);              // a witness takes a good look at you
+	void Report(const CVector &where); // phoned in: they know the scene, not where you are now
+	bool IsLost(void);              // nobody has seen the player for a while
+	CVector PlayerCoors(void);      // real position, or the last seen one
+	CVector SearchPoint(int seed);  // a spot to check around the last seen one
+}
+
 #endif // __GTA_COPPED_H__

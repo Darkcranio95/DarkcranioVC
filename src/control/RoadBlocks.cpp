@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "RoadBlocks.h"
 #include "PathFind.h"
@@ -130,7 +131,9 @@ CRoadBlocks::GenerateRoadBlocks(void)
 			vecDistance.Magnitude() < ROADBLOCKDIST) {
 			if (!InOrOut[nRoadblockNode]) {
 				InOrOut[nRoadblockNode] = true;
-				if (FindPlayerVehicle() && (CGeneral::GetRandomNumber() & 0x7F) < FindPlayerPed()->m_pWanted->m_RoadblockDensity) {
+				if (FindPlayerVehicle() && (CGeneral::GetRandomNumber() & 0x7F) < SmartAI::RoadblockChance(node, FindPlayerPed()->m_pWanted->m_RoadblockDensity)) {
+					bool gap = SmartAI::RoadblockGap();
+					SmartAI::RoadblockPlaced();
 					CCarPathLink* pLink1 = &ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[ThePaths.m_pathNodes[node].firstLink]];
 					CCarPathLink* pLink2 = &ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[ThePaths.m_pathNodes[node].firstLink + 1]];
 					int lanes = Min(pLink1->numRightLanes + pLink1->numLeftLanes, pLink2->numLeftLanes + pLink2->numRightLanes);
@@ -140,15 +143,15 @@ CRoadBlocks::GenerateRoadBlocks(void)
 					if (ThePaths.m_pathNodes[node].HasDivider()) {
 						CreateRoadBlockBetween2Points(
 							ThePaths.m_pathNodes[node].GetPosition() + (length * 0.5f + ThePaths.m_pathNodes[node].GetDividerWidth()) * forward,
-							ThePaths.m_pathNodes[node].GetPosition() + ThePaths.m_pathNodes[node].GetDividerWidth() * forward);
+							ThePaths.m_pathNodes[node].GetPosition() + ThePaths.m_pathNodes[node].GetDividerWidth() * forward, gap);
 						CreateRoadBlockBetween2Points(
 							ThePaths.m_pathNodes[node].GetPosition() - ThePaths.m_pathNodes[node].GetDividerWidth() * forward,
-							ThePaths.m_pathNodes[node].GetPosition() - (length * 0.5f + ThePaths.m_pathNodes[node].GetDividerWidth()) * forward);
+							ThePaths.m_pathNodes[node].GetPosition() - (length * 0.5f + ThePaths.m_pathNodes[node].GetDividerWidth()) * forward, gap);
 					}
 					else {
 						CreateRoadBlockBetween2Points(
 							ThePaths.m_pathNodes[node].GetPosition() + (length * 0.5f) * forward,
-							ThePaths.m_pathNodes[node].GetPosition() - (length * 0.5f) * forward);
+							ThePaths.m_pathNodes[node].GetPosition() - (length * 0.5f) * forward, gap);
 					}
 				}
 			}
@@ -189,7 +192,7 @@ CRoadBlocks::RegisterScriptRoadBlock(CVector vInf, CVector vSup)
 }
 
 void 
-CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2)
+CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2, bool gap)
 {
 #ifdef SECUROM
 	if (roadBlocksPirateCheck == 0)
@@ -220,7 +223,13 @@ CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2)
 	CColModel *pVehicleColModel = CModelInfo::GetColModel(vehicleId);
 	float fModelRadius = 2.0f * pVehicleColModel->boundingSphere.radius + 0.25f;
 	int16 numRoadblockVehicles = Min(6, (int16)(distBetween / fModelRadius));
+	// leave one car out so there is a way through
+	int16 gapVehicle = gap && numRoadblockVehicles >= 2 ? CGeneral::GetRandomNumber() % numRoadblockVehicles : -1;
+	float gapOffset = fModelRadius * (gapVehicle - numRoadblockVehicles / 2);
+	float gapWidth = fModelRadius * 0.5f + ROADBLOCK_OBJECT_WIDTH * 0.5f;
 	for (int16 i = 0; i < numRoadblockVehicles; i++) {
+		if (i == gapVehicle)
+			continue;
 		float offset = fModelRadius * (i - numRoadblockVehicles / 2);
 		tmp.SetTranslate(0.0f, 0.0f, 0.0f);
 		tmp.GetRight() = CVector(forward.y, -forward.x, 0.0f);
@@ -271,6 +280,8 @@ CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2)
 		return;
 	for (int i = 0; i < numBarriers; i++) {
 		float offset = ROADBLOCK_OBJECT_WIDTH * (i - numBarriers / 2);
+		if (gapVehicle >= 0 && Abs(offset - gapOffset) < gapWidth)
+			continue;
 		tmp.SetTranslate(0.0f, 0.0f, 0.0f);
 		tmp.GetRight() = CVector(forward.y, -forward.x, 0.0f);
 		tmp.GetForward() = forward;

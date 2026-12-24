@@ -44,6 +44,8 @@ public:
 	static bool bScriptsForceRain;
 
 	static void RenderRainStreaks(void);
+	static void AddLightningBolt(void);
+	static void RenderLightningBolts(void);
 	static void Update(void);
 	static void Init(void);
 	

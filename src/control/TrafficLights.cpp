@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "Camera.h"
 #include "Clock.h"
@@ -375,6 +376,10 @@ CTrafficLights::ShouldCarStopForLight(CVehicle *vehicle, bool alwaysStop)
 {
 	int node, type;
 	bool direction;
+
+	// everybody wants to get home. alwaysStop only asks if a car stands at a light.
+	if(!alwaysStop && SmartAI::IgnoreTrafficLights())
+		return false;
 
 	node = vehicle->AutoPilot.m_nNextPathNodeInfo;
 	type = ThePaths.m_carPathLinks[node].trafficLightType;

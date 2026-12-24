@@ -1,6 +1,7 @@
 #include <csignal>
 #define WITHWINDOWS
 #include "common.h"
+#include "SmartAI.h"
 #if defined DETECT_JOYSTICK_MENU && defined XINPUT
 #include <xinput.h>
 #if !defined(PSAPI_VERSION) || (PSAPI_VERSION > 1)
@@ -649,6 +650,28 @@ bool LoadINISettings()
 #endif
 #ifdef CLIMBING
 	ReadIniIfExists("Features", "Climbing", &bEnableClimbing);
+	ReadIniIfExists("Features", "CopSight", &bEnableCopSight);
+	ReadIniIfExists("Features", "SmartAI", &SmartAI::Enabled);
+	ReadIniIfExists("SmartAI", "Panic", &SmartAI::Panic);
+	ReadIniIfExists("SmartAI", "GangBackup", &SmartAI::GangBackup);
+	ReadIniIfExists("SmartAI", "Wounded", &SmartAI::Wounded);
+	ReadIniIfExists("SmartAI", "Surround", &SmartAI::Surround);
+	ReadIniIfExists("SmartAI", "Cover", &SmartAI::Cover);
+	ReadIniIfExists("SmartAI", "ScaredDrivers", &SmartAI::ScaredDrivers);
+	ReadIniIfExists("SmartAI", "Witnesses", &SmartAI::Witnesses);
+	ReadIniIfExists("SmartAI", "Intercept", &SmartAI::Intercept);
+	ReadIniIfExists("SmartAI", "TurfWar", &SmartAI::TurfWar);
+	ReadIniIfExists("SmartAI", "CityRoutines", &SmartAI::CityRoutines);
+	ReadIniIfExists("SmartAI", "RoadRage", &SmartAI::RoadRage);
+	ReadIniIfExists("SmartAI", "AmbientCrime", &SmartAI::AmbientCrime);
+	ReadIniIfExists("SmartAI", "Crew", &SmartAI::Crew);
+	ReadIniIfExists("SmartAI", "CrewLog", &SmartAI::CrewLog);
+	ReadIniIfExists("SmartAI", "SmartRoadblocks", &SmartAI::SmartRoadblocks);
+	ReadIniIfExists("SmartAI", "WantedDescription", &SmartAI::WantedDescription);
+	ReadIniIfExists("SmartAI", "Hurricane", &SmartAI::Hurricane);
+	ReadIniIfExists("SmartAI", "CrewKey", &SmartAI::CrewKey);
+	if (SmartAI::CrewKey < '0' || SmartAI::CrewKey > 'Z')
+		SmartAI::CrewKey = 'G';
 #endif
 #ifdef FIRING_AND_AIMING
 	ReadIniIfExists("Features", "FiringAndAiming", &bEnableFiringAndAiming);
@@ -810,6 +833,26 @@ void SaveINISettings()
 #endif
 #ifdef CLIMBING
 	StoreIni("Features", "Climbing", bEnableClimbing);
+	StoreIni("Features", "CopSight", bEnableCopSight);
+	StoreIni("Features", "SmartAI", SmartAI::Enabled);
+	StoreIni("SmartAI", "Panic", SmartAI::Panic);
+	StoreIni("SmartAI", "GangBackup", SmartAI::GangBackup);
+	StoreIni("SmartAI", "Wounded", SmartAI::Wounded);
+	StoreIni("SmartAI", "Surround", SmartAI::Surround);
+	StoreIni("SmartAI", "Cover", SmartAI::Cover);
+	StoreIni("SmartAI", "ScaredDrivers", SmartAI::ScaredDrivers);
+	StoreIni("SmartAI", "Witnesses", SmartAI::Witnesses);
+	StoreIni("SmartAI", "Intercept", SmartAI::Intercept);
+	StoreIni("SmartAI", "TurfWar", SmartAI::TurfWar);
+	StoreIni("SmartAI", "CityRoutines", SmartAI::CityRoutines);
+	StoreIni("SmartAI", "RoadRage", SmartAI::RoadRage);
+	StoreIni("SmartAI", "AmbientCrime", SmartAI::AmbientCrime);
+	StoreIni("SmartAI", "Crew", SmartAI::Crew);
+	StoreIni("SmartAI", "CrewLog", SmartAI::CrewLog);
+	StoreIni("SmartAI", "SmartRoadblocks", SmartAI::SmartRoadblocks);
+	StoreIni("SmartAI", "WantedDescription", SmartAI::WantedDescription);
+	StoreIni("SmartAI", "Hurricane", SmartAI::Hurricane);
+	StoreIni("SmartAI", "CrewKey", SmartAI::CrewKey);
 #endif
 #ifdef FIRING_AND_AIMING
 	StoreIni("Features", "FiringAndAiming", bEnableFiringAndAiming);
@@ -1071,7 +1114,7 @@ DebugMenuPopulate(void)
 {
 	if(1){
 		static const char *weathers[] = {
-			"Sunny", "Cloudy", "Rainy", "Foggy", "Extrasunny", "Stormy"
+			"Sunny", "Cloudy", "Rainy", "Foggy", "Extrasunny", "Hurricane"
 		};
 		static const char *extracols[] = {
 			"1 - Malibu club",
@@ -1103,6 +1146,8 @@ DebugMenuPopulate(void)
 		DebugMenuEntrySetWrap(e, true);
 		e = DebugMenuAddVar("Time & Weather", "New Weather", (int16*)&CWeather::NewWeatherType, switchWeather, 1, 0, 5, weathers);
 		DebugMenuEntrySetWrap(e, true);
+		DebugMenuAddCmd("Time & Weather", "Hurricane event: start", SmartAI::StartHurricane);
+		DebugMenuAddCmd("Time & Weather", "Hurricane event: stop", SmartAI::StopHurricane);
 		DebugMenuAddVarBool32("Time & Weather", "Extracolours On", &CTimeCycle::m_bExtraColourOn, nil);
 		DebugMenuAddVar("Time & Weather", "Extracolour", &CTimeCycle::m_ExtraColour, nil, 1, 0, 23, extracols);
 		DebugMenuAddVar("Time & Weather", "Time scale", (float*)&CTimer::GetTimeScale(), nil, 0.1f, 0.0f, 10.0f);
@@ -1147,6 +1192,7 @@ DebugMenuPopulate(void)
 		static uint8 dummy;
 		carCol1 = DebugMenuAddVar("Spawn", "First colour", &dummy, nil, 1, 0, 255, nil);
 		carCol2 = DebugMenuAddVar("Spawn", "Second colour", &dummy, nil, 1, 0, 255, nil);
+		DebugMenuAddCmd("Spawn", "Crew member (free, max 8)", SmartAI::SpawnCrewMan);
 		DebugMenuAddCmd("Spawn", "Spawn Stinger", [](){ SpawnCar(MI_STINGER); });
 		DebugMenuAddCmd("Spawn", "Spawn Infernus", [](){ SpawnCar(MI_INFERNUS); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });

@@ -25,7 +25,7 @@ public:
 	static void GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType);
 	static void GenerateRoadBlocks(void);
 
-	static void CreateRoadBlockBetween2Points(CVector, CVector);
+	static void CreateRoadBlockBetween2Points(CVector, CVector, bool gap = false);
 	static void RegisterScriptRoadBlock(CVector, CVector);
 	static void ClearScriptRoadBlocks();
 };

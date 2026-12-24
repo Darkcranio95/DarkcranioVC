@@ -6281,6 +6281,33 @@ Face à un mur ou une clôture, appuie sur la ~h~~k~~PED_JUMPING~ ~w~pour ~h~l'e
 [CLIMBH2]
 Quand tu es accroché à un rebord, appuie encore sur la ~h~~k~~PED_JUMPING~ ~w~pour ~h~te hisser~w~, ou sur la ~h~~k~~VEHICLE_ENTER_EXIT~ ~w~pour lâcher prise.
 
+[FEM_CSI]
+Vision de la police
+
+[FEM_SAI]
+IA plus maligne
+
+[CRWHIRE]
+Maintiens ~h~#~w~ (manette : L1 + haut) pour engager ce membre de gang pour $500.
+
+[CRWHELP]
+Engagé. Appuie sur ~h~#~w~ pour que ton équipe attende ou te suive, maintiens pour la renvoyer. Elle part au début d'une mission.
+
+[CRWSTAY]
+Ton équipe attend ici.
+
+[CRWCOME]
+Ton équipe te suit.
+
+[CRWBYE]
+Ton équipe s'en va.
+
+[CRWMONY]
+Il te faut $500 pour l'engager.
+
+[DSCLOST]
+Nouveau look : la police ne te reconnaît plus. Reste tranquille et tu perdras tes étoiles.
+
 [HELP27]
 Appuie sur ~h~~k~~VEHICLE_TURRETUP~~w~ ou ~h~~k~~VEHICLE_TURRETDOWN~~w~ pour déplacer ton poids sur une moto.
 

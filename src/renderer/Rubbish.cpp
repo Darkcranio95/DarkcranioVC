@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 #include "main.h"
 
 #include "General.h"
@@ -20,6 +21,7 @@ RwTexture *gpRubbishTexture[4];
 RwImVertexIndex RubbishIndexList[6];
 bool CRubbish::bRubbishInvisible;
 int CRubbish::RubbishVisibility;
+int CRubbish::NumSheetsInUse;
 COneSheet CRubbish::aSheets[NUM_RUBBISH_SHEETS];
 COneSheet CRubbish::StartEmptyList;
 COneSheet CRubbish::EndEmptyList;
@@ -68,11 +70,21 @@ CRubbish::Render(void)
 		TempBufferVerticesStored = 0;
 
 		COneSheet *sheet;
-		for(sheet = &aSheets[type*NUM_RUBBISH_SHEETS / 4];
-		    sheet < &aSheets[(type+1)*NUM_RUBBISH_SHEETS / 4];
-		    sheet++){
+		// the types alternate, so there are all of them no matter how many are used
+		for(sheet = &aSheets[type]; sheet < &aSheets[NUM_RUBBISH_SHEETS]; sheet += 4){
 			if(sheet->m_state == 0)
 				continue;
+
+			// more than fit into the buffer in a hurricane
+			if(TempBufferVerticesStored + 4 > TEMPBUFFERVERTSIZE || TempBufferIndicesStored + 6 > TEMPBUFFERINDEXSIZE){
+				LittleTest();
+				if(RwIm3DTransform(TempBufferRenderVertices, TempBufferVerticesStored, nil, rwIM3D_VERTEXUV)){
+					RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, TempBufferRenderIndexList, TempBufferIndicesStored);
+					RwIm3DEnd();
+				}
+				TempBufferIndicesStored = 0;
+				TempBufferVerticesStored = 0;
+			}
 
 			uint32 alpha = 100;
 			CVector pos;
@@ -238,13 +250,22 @@ CRubbish::Update(void)
 	else
 		RubbishVisibility = Min(RubbishVisibility+5, 255);
 
+	// up to 4 times as many in a hurricane
+	float storm = SmartAI::HurricaneStrength();
+	int maxSheets = NUM_RUBBISH_NORMAL + (NUM_RUBBISH_SHEETS - NUM_RUBBISH_NORMAL)*storm;
+
 	// Spawn a new sheet
 	COneSheet *sheet = StartEmptyList.m_next;
-	if(sheet != &EndEmptyList){
+	for(int n = storm > 0.0f ? 3 : 1; n > 0 && sheet != &EndEmptyList && NumSheetsInUse < maxSheets; n--, sheet = StartEmptyList.m_next){
 		float spawnDist;
 		float spawnAngle;
 
+		// The normal ones appear where they are faded out. The others have to be all
+		// around at once, they stay invisible until the wind picks them up.
+		bool isExtra = NumSheetsInUse >= NUM_RUBBISH_NORMAL;
 		spawnDist = (CGeneral::GetRandomNumber()&0xFF)/256.0f + RUBBISH_MAX_DIST;
+		if(isExtra)
+			spawnDist = Sqrt(CGeneral::GetRandomNumberInRange(0.0f, 1.0f)) * RUBBISH_MAX_DIST;
 		uint8 r = CGeneral::GetRandomNumber();
 		if(r&1)
 			spawnAngle = (CGeneral::GetRandomNumber()&0xFF)/256.0f * 6.28f;
@@ -257,12 +278,13 @@ CRubbish::Update(void)
 			// Found ground, so add to statics list
 			sheet->m_angle = (CGeneral::GetRandomNumber()&0xFF)/256.0f * 6.28f;
 			sheet->m_state = 1;
-			if(CCullZones::FindAttributesForCoors(sheet->m_basePos, nil) & ATTRZONE_NORAIN)
+			if(isExtra || CCullZones::FindAttributesForCoors(sheet->m_basePos, nil) & ATTRZONE_NORAIN)
 				sheet->m_isVisible = false;
 			else
 				sheet->m_isVisible = true;
 			sheet->RemoveFromList();
 			sheet->AddToList(&StartStaticsList);
+			NumSheetsInUse++;
 		}
 	}
 
@@ -282,7 +304,7 @@ CRubbish::Update(void)
 			sheet->m_animatedPos.x = sheet->m_basePos.x + fxy*sheet->m_xDist;
 			sheet->m_animatedPos.y = sheet->m_basePos.y + fxy*sheet->m_yDist;
 			sheet->m_animatedPos.z = (1.0f-t)*sheet->m_basePos.z + t*sheet->m_targetZ + fz*sheet->m_animHeight;
-			sheet->m_angle += CTimer::GetTimeStep()*0.04f;
+			sheet->m_angle += CTimer::GetTimeStep()*0.04f*(1.0f + 2.0f*storm);
 			if(sheet->m_angle > 6.28f)
 				sheet->m_angle -= 6.28f;
 			sheet = sheet->m_next;
@@ -312,44 +334,99 @@ CRubbish::Update(void)
 		freq = 1;
 	else
 		freq = 0;
-	if((CTimer::GetFrameCounter() & freq) == 0){
-		// Pick a random sheet and set animation state if static
-		int i = CGeneral::GetRandomNumber() % NUM_RUBBISH_SHEETS;
-		if(aSheets[i].m_state == 1){
-			aSheets[i].m_moveStart = CTimer::GetTimeInMilliseconds();
-			aSheets[i].m_moveDuration = CWeather::Wind*1500.0f + 1000.0f;
-			aSheets[i].m_animHeight = 0.2f;
-			aSheets[i].m_xDist = 3.0f*CWeather::Wind;
-			aSheets[i].m_yDist = 3.0f*CWeather::Wind;
-			// Check if target position is ok
-			float tx = aSheets[i].m_basePos.x + aSheets[i].m_xDist;
-			float ty = aSheets[i].m_basePos.y + aSheets[i].m_yDist;
-			float tz = aSheets[i].m_basePos.z + 3.0f;
-			aSheets[i].m_targetZ = CWorld::FindGroundZFor3DCoord(tx, ty, tz, &foundGround) + 0.1f;
-			if(CCullZones::FindAttributesForCoors(CVector(tx, ty, aSheets[i].m_targetZ), nil) & ATTRZONE_NORAIN)
-				aSheets[i].m_targetIsVisible = false;
-			else
-				aSheets[i].m_targetIsVisible = true;
-			if(foundGround){
-				// start animation
-				aSheets[i].m_state = 2;
-				aSheets[i].m_animationType = 1;
-				aSheets[i].RemoveFromList();
-				aSheets[i].AddToList(&StartMoversList);
-			}
-		}
+	if(storm > 0.0f || NumSheetsInUse > maxSheets){
+		// So many per second that most of them are in the air. After the storm
+		// it goes on until the ones too many are gone.
+		static float numToStir;
+		numToStir = Min(numToStir + NumSheetsInUse*CTimer::GetTimeStepInSeconds(), 24.0f);
+		for(; numToStir >= 1.0f; numToStir -= 1.0f)
+			StirUpByWind(&aSheets[CGeneral::GetRandomNumber() % NUM_RUBBISH_SHEETS], storm);
+	}else if((CTimer::GetFrameCounter() & freq) == 0){
+		// Pick a random sheet and set animation state if static.
+		// Three quarters of them are not used without a storm, skip those.
+		int n = CGeneral::GetRandomNumber() % NUM_RUBBISH_SHEETS;
+		for(int tries = 0; tries < 16 && aSheets[n].m_state == 0; tries++)
+			n = CGeneral::GetRandomNumber() % NUM_RUBBISH_SHEETS;
+		StirUpByWind(&aSheets[n], 0.0f);
 	}
 
 	// Remove sheets that are too far away
-	int i = (CTimer::GetFrameCounter()%(NUM_RUBBISH_SHEETS/4))*4;
-	int last = ((CTimer::GetFrameCounter()%(NUM_RUBBISH_SHEETS/4)) + 1)*4;
+	int i = (CTimer::GetFrameCounter()%(NUM_RUBBISH_SHEETS/16))*16;
+	int last = i + 16;
 	for(; i < last; i++){
 		if(aSheets[i].m_state == 1 &&
-		   (aSheets[i].m_basePos - TheCamera.GetPosition()).MagnitudeSqr2D() > SQR(RUBBISH_MAX_DIST+1.0f)){
+		   ((aSheets[i].m_basePos - TheCamera.GetPosition()).MagnitudeSqr2D() > SQR(RUBBISH_MAX_DIST+1.0f) ||
+		    // faded out: gone after the storm, comes back somewhere else during it
+		    (NumSheetsInUse > maxSheets || storm > 0.0f) && !aSheets[i].m_isVisible)){
 			aSheets[i].m_state = 0;
+			NumSheetsInUse--;
 			aSheets[i].RemoveFromList();
 			aSheets[i].AddToList(&StartEmptyList);
 		}
+	}
+}
+
+// Set animation state if static
+void
+CRubbish::StirUpByWind(COneSheet *sheet, float storm)
+{
+	bool foundGround;
+
+	if(sheet->m_state != 1)
+		return;
+
+	sheet->m_moveStart = CTimer::GetTimeInMilliseconds();
+	sheet->m_moveDuration = CWeather::Wind*1500.0f + 1000.0f;
+	sheet->m_animHeight = 0.2f;
+	sheet->m_xDist = 3.0f*CWeather::Wind;
+	sheet->m_yDist = 3.0f*CWeather::Wind;
+	if(storm > 0.0f){
+		// 3 times as fast, with the wind that pushes the cars, some of them high up
+		float dist = 3.0f*CWeather::Wind*Sqrt(2.0f) * (1.0f + 2.0f*storm) * CGeneral::GetRandomNumberInRange(0.8f, 1.2f);
+		CVector wind = SmartAI::StormWind();
+		float side = CGeneral::GetRandomNumberInRange(-0.25f, 0.25f);
+		// shorter hops at the same speed, there is always a wall somewhere
+		float part = CGeneral::GetRandomNumberInRange(0.4f, 0.7f);
+		sheet->m_moveDuration *= part;
+		sheet->m_xDist = (wind.x - side*wind.y)*dist*part;
+		sheet->m_yDist = (wind.y + side*wind.x)*dist*part;
+		sheet->m_animHeight = 0.2f + CGeneral::GetRandomNumberInRange(0.0f, 1.8f)*storm;
+	}
+
+	// Check if target position is ok
+	float tx = sheet->m_basePos.x + sheet->m_xDist;
+	float ty = sheet->m_basePos.y + sheet->m_yDist;
+	float tz = sheet->m_basePos.z + 3.0f;
+	sheet->m_targetZ = CWorld::FindGroundZFor3DCoord(tx, ty, tz, &foundGround) + 0.1f;
+	if(CCullZones::FindAttributesForCoors(CVector(tx, ty, sheet->m_targetZ), nil) & ATTRZONE_NORAIN)
+		sheet->m_targetIsVisible = false;
+	else
+		sheet->m_targetIsVisible = true;
+
+	// the normal way is short, but this one could lead through a building
+	if(storm > 0.0f && foundGround &&
+	   !CWorld::GetIsLineOfSightClear(sheet->m_basePos + CVector(0.0f, 0.0f, 0.5f), CVector(tx, ty, sheet->m_targetZ + 0.5f),
+	                                  true, false, false, false, false, false, false)){
+		// caught at a wall, most of it just stays there
+		if(CGeneral::GetRandomNumber() & 3)
+			return;
+		sheet->m_xDist *= 0.05f;
+		sheet->m_yDist *= 0.05f;
+		sheet->m_targetZ = sheet->m_basePos.z;
+		sheet->m_animHeight = 0.0f;
+		sheet->m_targetIsVisible = false;
+	}
+
+	// too many of them left after the storm
+	if(NumSheetsInUse > NUM_RUBBISH_NORMAL + (NUM_RUBBISH_SHEETS - NUM_RUBBISH_NORMAL)*storm)
+		sheet->m_targetIsVisible = false;
+
+	if(foundGround){
+		// start animation
+		sheet->m_state = 2;
+		sheet->m_animationType = 1;
+		sheet->RemoveFromList();
+		sheet->AddToList(&StartMoversList);
 	}
 }
 
@@ -375,6 +452,7 @@ CRubbish::Init(void)
 			aSheets[i].m_prev = &StartEmptyList;
 	}
 
+	NumSheetsInUse = 0;
 	StartEmptyList.m_next = &aSheets[0];
 	StartEmptyList.m_prev = nil;
 	EndEmptyList.m_next = nil;

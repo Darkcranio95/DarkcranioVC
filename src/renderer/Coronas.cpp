@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "main.h"
 #include "General.h"
@@ -851,6 +852,9 @@ CEntity::ProcessLightsForEntity(void)
 					bDoNotRender = true;
 				return;
 			}
+
+			if((lightOn || lightFlickering) && SmartAI::PowerCut(pos))
+				lightOn = lightFlickering = false;
 
 			// Corona
 			if(lightOn)

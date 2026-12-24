@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "CivilianPed.h"
 #include "Phones.h"
@@ -502,7 +503,7 @@ void CCivilianPed::UseNearbyAttractors()
 	assert(xstart <= xend);
 	assert(ystart <= yend);
 
-	float minDistance = SQR(gMaxDistanceToAttract);
+	float minDistance = SQR(SmartAI::SeekShelter() ? 3.0f*gMaxDistanceToAttract : gMaxDistanceToAttract);
 	C2dEffect* pClosestAttractor = nil;
 	CEntity* pAttractorEntity = nil;
 
@@ -519,6 +520,8 @@ void CCivilianPed::UseNearbyAttractors()
 
 bool CCivilianPed::IsAttractedTo(int8 type)
 {
+	if (SmartAI::SeekShelter())
+		return type == ATTRACTOR_SHELTER;
 	switch (type) {
 	case ATTRACTOR_ATM: return true;
 	case ATTRACTOR_SEAT: return true;

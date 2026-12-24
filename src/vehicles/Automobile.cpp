@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 #include "main.h"
 
 #include "General.h"
@@ -564,7 +565,7 @@ CAutomobile::ProcessControl(void)
 
 	// Skip physics if object is found to have been static recently
 	bool skipPhysics = false;
-	if(!bIsStuck && (GetStatus() == STATUS_ABANDONED || GetStatus() == STATUS_WRECKED)){
+	if(!bIsStuck && (GetStatus() == STATUS_ABANDONED || GetStatus() == STATUS_WRECKED) && !SmartAI::IsInWind(this)){
 		bool makeStatic = false;
 		float moveSpeedLimit, turnSpeedLimit, distanceLimit;
 

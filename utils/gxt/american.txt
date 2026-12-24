@@ -4516,6 +4516,33 @@ Face a wall or fence and press the ~h~~k~~PED_JUMPING~ ~w~button to ~h~climb~w~ 
 [CLIMBH2]
 While hanging from a ledge, press the ~h~~k~~PED_JUMPING~ ~w~button again to ~h~pull yourself up~w~, or the ~h~~k~~VEHICLE_ENTER_EXIT~ ~w~button to let go.
 
+[FEM_CSI]
+Police sight
+
+[FEM_SAI]
+Smarter AI
+
+[CRWHIRE]
+Hold ~h~#~w~ (gamepad: L1 + D-pad up) to hire this gang member for $500.
+
+[CRWHELP]
+Hired. Tap ~h~#~w~ to make your crew wait or follow, hold it to send them away. They leave when a mission starts.
+
+[CRWSTAY]
+Your crew waits here.
+
+[CRWCOME]
+Your crew follows you.
+
+[CRWBYE]
+Your crew leaves.
+
+[CRWMONY]
+You need $500 to hire him.
+
+[DSCLOST]
+New look: the police no longer recognize you. Stay out of trouble and you will lose your stars.
+
 [HELP27]
 Press the ~h~~k~~VEHICLE_TURRETUP~~w~ button and the ~h~~k~~VEHICLE_TURRETDOWN~~w~ button, to shift your weight on a bike.
 

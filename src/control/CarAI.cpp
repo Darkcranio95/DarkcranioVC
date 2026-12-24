@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "CarAI.h"
 
@@ -19,6 +20,7 @@
 #include "Vehicle.h"
 #include "World.h"
 #include "ZoneCull.h"
+#include "CopPed.h"
 
 #define DISTANCE_TO_SWITCH_DISTANCE_GOTO 20.0f
 
@@ -61,6 +63,54 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 			pVehicle->AutoPilot.m_nCarMission == MISSION_RAMPLAYER_CLOSE)
 			pVehicle->AutoPilot.m_nCruiseSpeed = FindPoliceCarSpeedForWantedLevel(pVehicle);
 	}
+	// Police cars drive to the last seen spot while nobody can see the player.
+	if (pVehicle->bIsLawEnforcer && pVehicle->VehicleCreatedBy == RANDOM_VEHICLE &&
+		pVehicle->pDriver && !pVehicle->pDriver->IsPlayer() && !pVehicle->IsBoat() &&
+		(pVehicle->GetStatus() == STATUS_SIMPLE || pVehicle->GetStatus() == STATUS_PHYSICS)) {
+		uint8 mission = pVehicle->AutoPilot.m_nCarMission;
+		bool chasing = mission == MISSION_RAMPLAYER_FARAWAY || mission == MISSION_RAMPLAYER_CLOSE ||
+			mission == MISSION_BLOCKPLAYER_FARAWAY || mission == MISSION_BLOCKPLAYER_CLOSE ||
+			mission == MISSION_BLOCKPLAYER_FORWARDANDBACK;
+		bool searching = mission == MISSION_GOTOCOORDS || mission == MISSION_GOTOCOORDS_STRAIGHT;
+		if (FindPlayerPed()->m_pWanted->GetWantedLevel() == 0) {
+			if (searching)
+				BackToCruisingIfNoWantedLevel(pVehicle);
+		} else if (CopSight::IsLost()) {
+			if (chasing || searching) {
+				CVector spot = CopSight::SearchPoint(pVehicle->m_randomSeed);
+				// plan a new route when the spot changes or the old one ran out
+				if (chasing || (pVehicle->AutoPilot.m_vecDestinationCoors - spot).MagnitudeSqr2D() > sq(1.0f)) {
+					pVehicle->SetStatus(STATUS_PHYSICS);
+					pVehicle->AutoPilot.m_nCarMission =
+						CCarCtrl::JoinCarWithRoadSystemGotoCoors(pVehicle, spot, false) ?
+						MISSION_GOTOCOORDS_STRAIGHT : MISSION_GOTOCOORDS;
+					pVehicle->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
+					pVehicle->AutoPilot.m_nTempAction = TEMPACT_NONE;
+				}
+				// hurry while far away, then creep around looking
+				float dist = (spot - pVehicle->GetPosition()).Magnitude2D();
+				pVehicle->AutoPilot.m_nCruiseSpeed = dist > 60.0f ? FindPoliceCarSpeedForWantedLevel(pVehicle) :
+					dist > 8.0f ? 16 : 6;
+			}
+		} else if ((chasing && (mission == MISSION_RAMPLAYER_FARAWAY || mission == MISSION_BLOCKPLAYER_FARAWAY)) || searching) {
+			CVector ahead;
+			if (SmartAI::InterceptSpot(pVehicle, ahead)) {
+				if (!searching || (pVehicle->AutoPilot.m_vecDestinationCoors - ahead).MagnitudeSqr2D() > sq(10.0f)) {
+					pVehicle->SetStatus(STATUS_PHYSICS);
+					pVehicle->AutoPilot.m_nCarMission =
+						CCarCtrl::JoinCarWithRoadSystemGotoCoors(pVehicle, ahead, false) ?
+						MISSION_GOTOCOORDS_STRAIGHT : MISSION_GOTOCOORDS;
+					pVehicle->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
+				}
+				pVehicle->AutoPilot.m_nCruiseSpeed = FindPoliceCarSpeedForWantedLevel(pVehicle);
+			} else if (searching) {
+				// seen again, or no longer able to get ahead: back to the chase
+			pVehicle->AutoPilot.m_nCarMission = FindPoliceCarMissionForWantedLevel();
+			pVehicle->AutoPilot.m_nCruiseSpeed = FindPoliceCarSpeedForWantedLevel(pVehicle);
+			}
+		}
+	}
+
 	switch (pVehicle->GetStatus()){
 	case STATUS_PLAYER:
 	case STATUS_PLAYER_PLAYBACKFROMBUFFER:
@@ -774,7 +824,7 @@ void CCarAI::MakeWayForCarWithSiren(CVehicle *pVehicle)
 		if (vehicle == pVehicle)
 			continue;
 		if (vehicle->AutoPilot.m_nDrivingStyle == DRIVINGSTYLE_AVOID_CARS)
-			return;
+			continue;
 		if (Abs(pVehicle->GetPosition().z - vehicle->GetPosition().z) >= 5.0f)
 			continue;
 		CVector2D distance = vehicle->GetPosition() - pVehicle->GetPosition();

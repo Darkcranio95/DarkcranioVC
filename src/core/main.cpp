@@ -78,6 +78,7 @@
 #include "World.h"
 #include "ZoneCull.h"
 #include "crossplatform.h"
+#include "platform.h" // HandleExit
 #include "custompipes.h"
 #include "debugmenu.h"
 #include "main.h"
@@ -122,6 +123,7 @@ bool bEnableSwimming = true;
 #ifdef CLIMBING
 bool bEnableClimbing = true;
 #endif
+bool bEnableCopSight = true;
 #ifdef FIRING_AND_AIMING
 bool bEnableFiringAndAiming = true;
 bool bEnableDriveByShooting = false;
@@ -689,9 +691,21 @@ GetRandomSplashScreen(void)
 	int index;
 	static int index2 = 0;
 	static char splashName[128];
-	if (RemasteredUI::ScreenCount > 0 && RemasteredUI::FormatLoadingScreenName(
-		splashName, sizeof(splashName), CGeneral::GetRandomNumber()))
-		return splashName;
+	if (RemasteredUI::ScreenCount > 0) {
+		// By the clock: the game's own random numbers start the same at every launch,
+		// and most people load only once per launch.
+		static unsigned lastScreen = ~0u;
+		// loadsc0 is the cover with the legal text, everybody just saw it before the menu
+		const unsigned first = RemasteredUI::ScreenCount > 1 ? 1 : 0;
+		const unsigned count = (unsigned)RemasteredUI::ScreenCount - first;
+		unsigned screen = first + (unsigned)(std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::system_clock::now().time_since_epoch()).count() % count);
+		if (screen == lastScreen)
+			screen = first + (screen - first + 1) % count;
+		lastScreen = screen;
+		if (RemasteredUI::FormatLoadingScreenName(splashName, sizeof(splashName), screen))
+			return splashName;
+	}
 	static int splashIndex[12] = {
 		1, 2,
 		3, 4,
@@ -732,6 +746,9 @@ void
 LoadingScreen(const char *str1, const char *str2, const char *splashscreen)
 {
 	CSprite2d *splash;
+
+	// nobody else reads them while the game loads: without this alt-tab hangs the window
+	HandleExit();
 
 	const bool windowMinimizedPause = psRefreshAndGetWindowMinimizedPause();
 	if (windowMinimizedPause) {
@@ -828,6 +845,8 @@ void
 LoadingIslandScreen(const char *levelName)
 {
 	CSprite2d *splash;
+
+	HandleExit();
 
 	const bool windowMinimizedPause = psRefreshAndGetWindowMinimizedPause();
 	if (windowMinimizedPause) {
@@ -1965,6 +1984,7 @@ HoldLoadingScreen(void)
 	uint32 last = (uint32)(uint64)RsTimer();
 	bool wasMinimized = false;
 	while(!RsGlobal.quit && elapsed < LOADING_SCREEN_MS){
+		HandleExit(); // or a minimized window never comes back
 		const bool minimized = psRefreshAndGetWindowMinimizedPause();
 		if(music && minimized != wasMinimized)
 			SampleManager.PauseStream(minimized);

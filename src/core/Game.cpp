@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 #include "crossplatform.h"
 #include "platform.h"
 
@@ -971,6 +972,8 @@ void CGame::Process(void)
 		PUSH_MEMID(MEMID_WORLD);
 		CWorld::Process();
 		POP_MEMID();
+
+		SmartAI::Update();
 
 		gAccidentManager.Update();
 		CPacManPickups::Update();

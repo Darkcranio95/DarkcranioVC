@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 #if defined DETECT_JOYSTICK_MENU && defined XINPUT
 #include <windows.h>
 #include <xinput.h>
@@ -146,6 +147,22 @@
             {new CCFOSelect((int8 *)&bEnableClimbing, "Features", "Climbing", off_on, 2, false)}, 0, 0, MENUALIGN_LEFT,
 #else
 #define CLIMBING_SELECTOR
+#endif
+
+#if defined FEATURES_INI
+#define COPSIGHT_SELECTOR                                                                                                                                      \
+        MENUACTION_CFO_SELECT, "FEM_CSI",                                                                                                                      \
+            {new CCFOSelect((int8 *)&bEnableCopSight, "Features", "CopSight", off_on, 2, false)}, 0, 0, MENUALIGN_LEFT,
+#else
+#define COPSIGHT_SELECTOR
+#endif
+
+#if defined FEATURES_INI
+#define SMARTAI_SELECTOR                                                                                                                                       \
+        MENUACTION_CFO_SELECT, "FEM_SAI",                                                                                                                      \
+            {new CCFOSelect((int8 *)&SmartAI::Enabled, "Features", "SmartAI", off_on, 2, false)}, 0, 0, MENUALIGN_LEFT,
+#else
+#define SMARTAI_SELECTOR
 #endif
 
 #ifdef EXTENDED_COLOURFILTER
@@ -2177,6 +2194,8 @@ CMenuScreenCustom aScreens[] = {
         nil,
         SWIMMING_SELECTOR
         CLIMBING_SELECTOR
+        COPSIGHT_SELECTOR
+        SMARTAI_SELECTOR
         MENUACTION_GOBACK,
         "FEDS_TB",
         {nil, SAVESLOT_NONE, MENUPAGE_NONE},

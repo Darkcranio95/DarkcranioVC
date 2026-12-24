@@ -6074,6 +6074,33 @@ Mettiti di fronte a un muro o a una recinzione e premi il ~h~~k~~PED_JUMPING~~w~
 [CLIMBH2]
 Quando sei appeso a un bordo, premi di nuovo il ~h~~k~~PED_JUMPING~~w~ per ~h~tirarti su~w~, oppure il ~h~~k~~VEHICLE_ENTER_EXIT~~w~ per lasciare la presa.
 
+[FEM_CSI]
+Vista della polizia
+
+[FEM_SAI]
+IA migliorata
+
+[CRWHIRE]
+Tieni premuto ~h~#~w~ (gamepad: L1 + su) per assoldare questo membro della gang per $500.
+
+[CRWHELP]
+Assoldato. Premi ~h~#~w~ per far aspettare o seguire la tua squadra, tienilo premuto per mandarla via. Se ne va quando inizia una missione.
+
+[CRWSTAY]
+La tua squadra aspetta qui.
+
+[CRWCOME]
+La tua squadra ti segue.
+
+[CRWBYE]
+La tua squadra se ne va.
+
+[CRWMONY]
+Ti servono $500 per assoldarlo.
+
+[DSCLOST]
+Nuovo look: la polizia non ti riconosce più. Stai lontano dai guai e perderai le stelle.
+
 [HELP27]
 Premi il ~h~~k~~VEHICLE_TURRETUP~~w~ o ~h~~k~~VEHICLE_TURRETDOWN~~w~ per spostare il peso sulla moto.
 

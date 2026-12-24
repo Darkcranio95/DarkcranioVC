@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "CarCtrl.h"
 
@@ -141,7 +142,7 @@ CCarCtrl::GenerateOneRandomCar()
 	CZoneInfo zone;
 	CTheZones::GetZoneInfoForTimeOfDay(&vecTargetPos, &zone);
 	pPlayer->m_nTrafficMultiplier = pPlayer->m_fRoadDensity * zone.carDensity;
-	if (NumRandomCars >= pPlayer->m_nTrafficMultiplier * CarDensityMultiplier * CIniFile::CarNumberMultiplier * TRAFFIC_MULTIPLIER)
+	if (NumRandomCars >= pPlayer->m_nTrafficMultiplier * CarDensityMultiplier * CIniFile::CarNumberMultiplier * TRAFFIC_MULTIPLIER * SmartAI::TrafficDensity())
 		return;
 	if (NumFiretrucksOnDuty + NumAmbulancesOnDuty + NumParkedCars + NumMissionCars + NumLawEnforcerCars + NumRandomCars >= MaxNumberOfCarsInUse)
 		return;
@@ -2323,7 +2324,7 @@ void CCarCtrl::SteerAICarWithPhysics(CVehicle* pVehicle)
 	case TEMPACT_WAIT:
 		swerve = 0.0f;
 		accel = 0.0f;
-		brake = 0.2f;
+		brake = SmartAI::IsHeldUp(pVehicle) ? 1.0f : 0.2f; // with that little it rolls on for 50 m
 		handbrake = false;
 		if (CTimer::GetTimeInMilliseconds() > pVehicle->AutoPilot.m_nTimeTempAction){
 			pVehicle->AutoPilot.m_nTempAction = TEMPACT_NONE;

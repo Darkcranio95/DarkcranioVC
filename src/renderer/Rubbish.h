@@ -6,10 +6,11 @@ class CVehicle;
 enum {
 	// NB: not all values are allowed, check the code
 #ifdef SQUEEZE_PERFORMANCE
-	NUM_RUBBISH_SHEETS = 32
+	NUM_RUBBISH_NORMAL = 32,
 #else
-	NUM_RUBBISH_SHEETS = 256
+	NUM_RUBBISH_NORMAL = 256,
 #endif
+	NUM_RUBBISH_SHEETS = 4*NUM_RUBBISH_NORMAL	// only used up in a hurricane
 };
 
 class COneSheet
@@ -39,6 +40,7 @@ class CRubbish
 {
 	static bool bRubbishInvisible;
 	static int RubbishVisibility;
+	static int NumSheetsInUse;
 	static COneSheet aSheets[NUM_RUBBISH_SHEETS];
 	static COneSheet StartEmptyList;
 	static COneSheet EndEmptyList;
@@ -46,6 +48,7 @@ class CRubbish
 	static COneSheet EndStaticsList;
 	static COneSheet StartMoversList;
 	static COneSheet EndMoversList;
+	static void StirUpByWind(COneSheet *sheet, float storm);
 public:
 	static void Render(void);
 	static void StirUp(CVehicle *veh);	// CAutomobile on PS2

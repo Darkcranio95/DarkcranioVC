@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "Pools.h"
 #include "ModelIndices.h"
@@ -70,7 +71,7 @@ CWanted::AreArmyRequired()
 int32
 CWanted::NumOfHelisRequired()
 {
-	if (m_bIgnoredByCops || m_bIgnoredByEveryone)
+	if (m_bIgnoredByCops || m_bIgnoredByEveryone || SmartAI::HelisGrounded())
 		return 0;
 
 	switch (m_nWantedLevel) {
@@ -399,6 +400,8 @@ CWanted::WorkOutPolicePresence(CVector posn, float radius)
 void
 CWanted::Update(void)
 {
+	CopSight::Update();
+
 	if (CTimer::GetTimeInMilliseconds() > m_nLastTimeSuspended + 20000) {
 		m_nMinChaos = 0;
 		m_nMinWantedLevel = 0;

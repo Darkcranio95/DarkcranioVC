@@ -32,15 +32,6 @@
 #include "Replay.h"
 #endif
 
-enum
-{
-	HELI_STATUS_HOVER,
-	HELI_STATUS_CHASE_PLAYER,
-	HELI_STATUS_FLY_AWAY,
-	HELI_STATUS_SHOT_DOWN,
-	HELI_STATUS_HOVER2,
-};
-
 CHeli *CHeli::pHelis[NUM_HELIS];
 int16 CHeli::NumRandomHelis;
 uint32 CHeli::TestForNewRandomHelisTimer;
@@ -235,8 +226,8 @@ CHeli::ProcessControl(void)
 #endif
 		}
 	}else{
-		vTargetDist = FindPlayerCoors() - GetPosition();
-		m_fTargetZ = FindPlayerCoors().z;
+		vTargetDist = CopSight::PlayerCoors() - GetPosition();
+		m_fTargetZ = CopSight::PlayerCoors().z;
 
 		// Heli flies away to (0, 0)
 		if(m_heliStatus == HELI_STATUS_FLY_AWAY && GetPosition().z > 20.0f){
@@ -298,7 +289,7 @@ CHeli::ProcessControl(void)
 		else
 			targetHeight = 30.0f - m_nHeliId*7.5f;
 		if(fTargetDist < 1.0f ||
-		   fTargetDist < targetHeight && CWorld::GetIsLineOfSightClear(GetPosition(), FindPlayerCoors(), true, false, false, false, false, false))
+		   fTargetDist < targetHeight && CWorld::GetIsLineOfSightClear(GetPosition(), CopSight::PlayerCoors(), true, false, false, false, false, false))
 			m_heliStatus = HELI_STATUS_HOVER;
 		}
 		break;
@@ -463,8 +454,10 @@ CHeli::ProcessControl(void)
 				m_aSearchLightHistoryX[i] = m_aSearchLightHistoryX[i - 1];
 				m_aSearchLightHistoryY[i] = m_aSearchLightHistoryY[i - 1];
 			}
-			m_aSearchLightHistoryX[0] = FindPlayerCoors().x + FindPlayerSpeed().x * 50.0f * (m_nHeliId + 2);
-			m_aSearchLightHistoryY[0] = FindPlayerCoors().y + FindPlayerSpeed().y * 50.0f * (m_nHeliId + 2);
+			m_aSearchLightHistoryX[0] = CopSight::IsLost() ? CopSight::SearchPoint(m_nHeliId).x :
+				FindPlayerCoors().x + FindPlayerSpeed().x * 50.0f * (m_nHeliId + 2);
+			m_aSearchLightHistoryY[0] = CopSight::IsLost() ? CopSight::SearchPoint(m_nHeliId).y :
+				FindPlayerCoors().y + FindPlayerSpeed().y * 50.0f * (m_nHeliId + 2);
 
 			timeDiff -= 1000;
 			m_nSearchLightTimer += 1000;
@@ -511,7 +504,7 @@ CHeli::ProcessControl(void)
 			else
 				shootTimeout = 1500;
 
-			if (FindPlayerPed()->m_pWanted->IsIgnored())
+			if (FindPlayerPed()->m_pWanted->IsIgnored() || CopSight::IsLost())
 				m_nShootTimer = CTimer::GetTimeInMilliseconds();
 			else {
 				// Check if line of sight is clear

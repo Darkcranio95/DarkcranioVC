@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 #ifdef MODLOADER
 #include "modloader.h"
 #endif
@@ -163,6 +164,9 @@ CheckForPedsOnGroundToAttack(CPed *attacker, CPed **pedOnGround)
 void
 CPed::SetPointGunAt(CEntity *to)
 {
+	if (to && to->IsPed() && SmartAI::IsOffLimits(this, (CPed*)to))
+		return;
+
 	if (to) {
 		SetLookFlag(to, true, true);
 		SetAimFlag(to);
@@ -306,6 +310,9 @@ CPed::SetAttack(CEntity *victim)
 
 	if (victim && victim->IsPed())
 		victimPed = (CPed*)victim;
+
+	if (SmartAI::IsOffLimits(this, victimPed))
+		return;
 
 #ifdef CROUCH
 	if (bIsDucking && (GetWeapon()->GetInfo()->m_nWeaponSlot == WEAPONSLOT_PROJECTILE || GetWeapon()->m_eWeaponType == WEAPONTYPE_DETONATOR))
@@ -2846,6 +2853,8 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 	if (bOnlyDamagedByPlayer && damagedBy != player && damagedBy != FindPlayerVehicle() &&
 		method != WEAPONTYPE_DROWNING && method != WEAPONTYPE_EXPLOSION)
 		return false;
+
+	SmartAI::OnDamage(this, damagedBy);
 
 	float healthImpact;
 	if (IsPlayer())

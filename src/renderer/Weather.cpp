@@ -1,4 +1,6 @@
 #include "common.h"
+#include "SmartAI.h"
+#include "main.h"
 
 #include "Weather.h"
 
@@ -126,6 +128,22 @@ const float Windyness[] = {
 #define RAIN_COLOUR_B (256)
 #define RAIN_ALPHA (255)
 
+// Bolts of lightning, only in a hurricane
+#define NUM_LIGHTNING_BOLTS 3
+#define LIGHTNING_BOLT_TRUNK 22	// pieces from the clouds to the ground
+#define LIGHTNING_BOLT_BRANCHES 4
+#define LIGHTNING_BOLT_BRANCH 5
+#define LIGHTNING_BOLT_PIECES (LIGHTNING_BOLT_TRUNK + LIGHTNING_BOLT_BRANCHES*LIGHTNING_BOLT_BRANCH)
+#define LIGHTNING_BOLT_TIME 450
+
+static struct
+{
+	bool isUsed;
+	uint32 start;
+	CVector from[LIGHTNING_BOLT_PIECES];
+	CVector to[LIGHTNING_BOLT_PIECES];
+} aLightningBolts[NUM_LIGHTNING_BOLTS];
+
 void CWeather::Init(void)
 {
 	NewWeatherType = WEATHER_EXTRA_SUNNY;
@@ -135,6 +153,8 @@ void CWeather::Init(void)
 	WhenToPlayLightningSound = 0;
 	WeatherTypeInList = 0;
 	ForcedWeatherType = WEATHER_RANDOM;
+	for (int i = 0; i < NUM_LIGHTNING_BOLTS; i++)
+		aLightningBolts[i].isUsed = false;
 	SoundHandle = DMAudio.CreateEntity(AUDIOTYPE_WEATHER, (void*)1);
 	if (SoundHandle >= 0)
 		DMAudio.SetEntityStatus(SoundHandle, TRUE);
@@ -152,6 +172,7 @@ void CWeather::Update(void)
 			else {
 				WeatherTypeInList = (WeatherTypeInList + 1) % ARRAY_SIZE(WeatherTypesList);
 				NewWeatherType = CStats::NoMoreHurricanes ? WeatherTypesList[WeatherTypeInList] : WeatherTypesList_WithHurricanes[WeatherTypeInList];
+				NewWeatherType = SmartAI::PickWeather(NewWeatherType);
 			}
 		}
 		InterpolationValue = fNewInterpolation;
@@ -164,8 +185,14 @@ void CWeather::Update(void)
 	}
 #endif
 
-	// Lightning
-	if (NewWeatherType != WEATHER_RAINY || OldWeatherType != WEATHER_RAINY) {
+	// Lightning. The original has none in a hurricane, there it strikes every 5 seconds
+	// on average.
+	const float storm = SmartAI::HurricaneStrength();
+	const bool isStorm = storm > 0.3f;
+	const int lightningChance = isStorm ? MYRAND_MAX * 0.007f * storm : 200;	// per 30 fps frame
+	// Not faster than about 3 flashes a second, that would be hard on the eyes with so many
+	const uint32 timeBetweenFlashChanges = isStorm ? 160 : MIN_TIME_BETWEEN_LIGHTNING_FLASH_CHANGES;
+	if (!isStorm && (NewWeatherType != WEATHER_RAINY || OldWeatherType != WEATHER_RAINY)) {
 		LightningFlash = false;
 		LightningBurst = false;
 	}
@@ -181,7 +208,7 @@ void CWeather::Update(void)
 			if (LightningBurst) {
 				if ((CGeneral::GetRandomNumber() & 255) >= 32) {
 					// 0.875 probability
-					if (CTimer::GetTimeInMilliseconds() - LightningFlashLastChange > MIN_TIME_BETWEEN_LIGHTNING_FLASH_CHANGES) {
+					if (CTimer::GetTimeInMilliseconds() - LightningFlashLastChange > timeBetweenFlashChanges) {
 						bool bOldLightningFlash = LightningFlash;
 						LightningFlash = CGeneral::GetRandomTrueFalse();
 						if (LightningFlash != bOldLightningFlash)
@@ -193,11 +220,12 @@ void CWeather::Update(void)
 					LightningBurst = false;
 					LightningDuration = Min(LIGHTNING_FRAME_COUNTER - LightningStart, 20);
 					LightningFlash = false;
-					WhenToPlayLightningSound = CTimer::GetTimeInMilliseconds() + 150 * (20 - LightningDuration);
+					// sooner in a storm, or the next one would cut it off
+					WhenToPlayLightningSound = CTimer::GetTimeInMilliseconds() + (isStorm ? 100 : 150) * (20 - LightningDuration);
 				}
 			}
 			else {
-				if (CGeneral::GetRandomNumber() >= 200) {
+				if (CGeneral::GetRandomNumber() >= lightningChance) {
 					// lower probability on PC due to randomness bug
 					LightningFlash = false;
 				}
@@ -206,12 +234,15 @@ void CWeather::Update(void)
 					LightningStart = LIGHTNING_FRAME_COUNTER;
 					LightningFlashLastChange = CTimer::GetTimeInMilliseconds();
 					LightningFlash = true;
+					if (isStorm)
+						AddLightningBolt();
 				}
 			}
 	}
 #undef LIGHTNING_FRAME_COUNTER
 	if (WhenToPlayLightningSound && CTimer::GetTimeInMilliseconds() > WhenToPlayLightningSound) {
 		DMAudio.PlayOneShot(SoundHandle, SOUND_LIGHTNING, LightningDuration);
+		if (!isStorm || LightningDuration >= 8)	// the pad would hardly ever be quiet
 #ifdef IMPROVED_MENU_AND_INPUT
 		CPad::GetPad(0)->StartShake(40 * LightningDuration + 100, 2 * LightningDuration + 80, 2 * LightningDuration + 80);
 #else
@@ -332,6 +363,123 @@ void CWeather::Update(void)
 
 	if ((NewWeatherType == WEATHER_SUNNY || NewWeatherType == WEATHER_EXTRA_SUNNY) && !CGame::IsInInterior() && !CCutsceneMgr::IsRunning())
 		AddBeastie();
+}
+
+void CWeather::AddLightningBolt()
+{
+	static int next;
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+
+	// two out of three somewhere in front of the camera
+	float angle;
+	if (CGeneral::GetRandomNumber() % 3 == 0)
+		angle = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+	else
+		angle = TheCamera.Orientation + CGeneral::GetRandomNumberInRange(-0.7f, 0.7f);
+	const float farthest = Min(320.0f, 0.7f * CTimeCycle::GetFarClip());
+	const float dist = CGeneral::GetRandomNumberInRange(0.5f, 1.0f) * farthest;
+	const float top = 0.6f * dist + 30.0f;	// always as high in the picture
+
+	CVector pos = TheCamera.GetPosition() + CVector(dist * Sin(angle), dist * Cos(angle), 0.0f);
+	pos.z = TheCamera.GetPosition().z + top;
+	const float bottom = Min(TheCamera.GetPosition().z - 20.0f, 0.0f);
+	const float step = (pos.z - bottom) / LIGHTNING_BOLT_TRUNK;
+
+	aLightningBolts[next].isUsed = true;
+	aLightningBolts[next].start = now;
+	CVector *from = aLightningBolts[next].from;
+	CVector *to = aLightningBolts[next].to;
+	next = (next + 1) % NUM_LIGHTNING_BOLTS;
+
+	int n = 0;
+	for (int i = 0; i < LIGHTNING_BOLT_TRUNK; i++) {
+		from[n] = pos;
+		pos.x += CGeneral::GetRandomNumberInRange(-0.7f, 0.7f) * step;
+		pos.y += CGeneral::GetRandomNumberInRange(-0.7f, 0.7f) * step;
+		pos.z -= step;
+		to[n++] = pos;
+	}
+	for (int i = 0; i < LIGHTNING_BOLT_BRANCHES; i++) {
+		// off the upper part, sideways and down, getting shorter
+		CVector branch = to[2 + 3 * i + CGeneral::GetRandomNumber() % 2];
+		const float side = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+		for (int j = 0; j < LIGHTNING_BOLT_BRANCH; j++) {
+			const float length = step * (0.9f - 0.1f * j);
+			from[n] = branch;
+			branch.x += (Cos(side) + CGeneral::GetRandomNumberInRange(-0.6f, 0.6f)) * length;
+			branch.y += (Sin(side) + CGeneral::GetRandomNumberInRange(-0.6f, 0.6f)) * length;
+			branch.z -= CGeneral::GetRandomNumberInRange(0.3f, 1.0f) * length;
+			to[n++] = branch;
+		}
+	}
+}
+
+// Called with additive blending and without z test, before the world is drawn
+void CWeather::RenderLightningBolts()
+{
+	if (CCullZones::CamNoRain())
+		return;
+
+	const CVector camPos = TheCamera.GetPosition();
+	for (int b = 0; b < NUM_LIGHTNING_BOLTS; b++) {
+		if (!aLightningBolts[b].isUsed)
+			continue;
+		const uint32 time = CTimer::GetTimeInMilliseconds() - aLightningBolts[b].start;
+		if (time >= LIGHTNING_BOLT_TIME) {
+			aLightningBolts[b].isUsed = false;
+			continue;
+		}
+		// bright, weaker, once more, then it fades
+		float bright = time < 90 ? 1.0f : time < 160 ? 0.35f : time < 230 ? 0.9f :
+			0.9f * (LIGHTNING_BOLT_TIME - time) / (LIGHTNING_BOLT_TIME - 230.0f);
+
+		TempBufferVerticesStored = 0;
+		TempBufferIndicesStored = 0;
+		for (int layer = 0; layer < 2; layer++) {	// wide glow, then the thin core
+			// 42 pieces twice, the buffers take 42 (indices)
+			for (int i = 0; i < LIGHTNING_BOLT_PIECES; i++) {
+				const CVector &from = aLightningBolts[b].from[i];
+				const CVector &to = aLightningBolts[b].to[i];
+				const bool isTrunk = i < LIGHTNING_BOLT_TRUNK;
+				CVector side = CrossProduct(to - from, from - camPos);
+				const float length = side.Magnitude();
+				if (length < 0.01f)
+					continue;
+				// same width in the picture at any distance
+				const float width = (from - camPos).Magnitude() * (layer == 0 ? 0.005f : 0.0012f) * (isTrunk ? 1.0f : 0.5f);
+				side *= width / length;
+				const float light = bright * (layer == 0 ? 0.22f : 1.0f) * (isTrunk ? 1.0f : 0.6f);
+				const uint8 red = 200 * light, green = 210 * light, blue = 255 * light;
+
+				const int v = TempBufferVerticesStored;
+				const CVector corners[4] = { from - side, from + side, to - side, to + side };
+				for (int j = 0; j < 4; j++) {
+					RwIm3DVertexSetPos(&TempBufferRenderVertices[v + j], corners[j].x, corners[j].y, corners[j].z);
+					RwIm3DVertexSetRGBA(&TempBufferRenderVertices[v + j], red, green, blue, 255);
+					RwIm3DVertexSetU(&TempBufferRenderVertices[v + j], 0.0f);
+					RwIm3DVertexSetV(&TempBufferRenderVertices[v + j], 0.0f);
+				}
+				// both sides, no matter what is culled now
+				static const uint8 indices[12] = { 0, 1, 2, 2, 1, 3, 0, 2, 1, 2, 3, 1 };
+				for (int j = 0; j < 12; j++)
+					TempBufferRenderIndexList[TempBufferIndicesStored + j] = v + indices[j];
+				TempBufferVerticesStored += 4;
+				TempBufferIndicesStored += 12;
+			}
+		}
+
+		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+		RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void*)FALSE);
+		if (TempBufferIndicesStored != 0) {
+			LittleTest();
+			if (RwIm3DTransform(TempBufferRenderVertices, TempBufferVerticesStored, nil, rwIM3D_VERTEXUV)) {
+				RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, TempBufferRenderIndexList, TempBufferIndicesStored);
+				RwIm3DEnd();
+			}
+		}
+		TempBufferVerticesStored = 0;
+		TempBufferIndicesStored = 0;
+	}
 }
 
 void CWeather::AddHeatHaze()

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "World.h"
 #include "PlayerPed.h"
@@ -19,6 +20,241 @@
 #include "PedPlacement.h"
 #include "Ropes.h"
 #include "Stinger.h"
+#include "Pools.h"
+#include "Heli.h"
+#include "Script.h"
+
+#define COPSIGHT_CHECK_MS 200
+#define COPSIGHT_MEMORY_MS 2000   // still "seen" this long after breaking sight
+#define COPSIGHT_FOOT_RANGE 40.0f
+#define COPSIGHT_CAR_RANGE 55.0f
+#define COPSIGHT_HELI_RANGE 60.0f // measured flat
+#define COPSIGHT_SHOT_RANGE 60.0f
+#define COPSIGHT_TOUCH_RANGE 6.0f
+#define COPSIGHT_DROP_MS 8000     // one star less this often with a new look
+
+namespace CopSight
+{
+static CVector lastSeen;
+static uint32 lastSeenTime;
+static uint32 nextCheck;
+static bool active;
+static int lastLevel;
+
+// What the police say on the radio: clothes, and the car if there was one.
+struct Look {
+	uint32 outfit;
+	int car;            // model, -1 on foot
+	uint8 colour1, colour2;
+};
+static Look wanted;
+static uint32 nextDrop;
+
+enum { DISGUISE_NONE, DISGUISE_CAR, DISGUISE_FULL };
+
+static uint32
+HashName(uint32 hash, const char *name, int max)
+{
+	for (int i = 0; i < max && name[i]; i++)
+		hash = (hash ^ (uint8)name[i]) * 16777619u;
+	return hash;
+}
+
+static Look
+CurrentLook(CPlayerPed *player)
+{
+	Look look;
+	look.outfit = 2166136261u + player->GetModelIndex();
+	// clothes from the story replace the model, menu skins only the texture
+	look.outfit = HashName(look.outfit, CModelInfo::GetModelInfo(player->GetModelIndex())->GetModelName(), 24);
+	look.outfit = HashName(look.outfit, CWorld::Players[CWorld::PlayerInFocus].m_aSkinName, 32);
+	CVehicle *car = FindPlayerVehicle();
+	look.car = car ? car->GetModelIndex() : -1;
+	look.colour1 = car ? car->m_currentColour1 : 0;
+	look.colour2 = car ? car->m_currentColour2 : 0;
+	return look;
+}
+
+// Only asked while nobody can see the player, so a change in front of a cop does not count.
+static int
+Disguise(CPlayerPed *player)
+{
+	if (!SmartAI::Enabled || !SmartAI::WantedDescription)
+		return DISGUISE_NONE;
+	Look now = CurrentLook(player);
+	if (now.car != -1 && now.car == wanted.car && now.colour1 == wanted.colour1 && now.colour2 == wanted.colour2)
+		return DISGUISE_NONE;
+	if (now.outfit != wanted.outfit)
+		return DISGUISE_FULL;
+	CVehicle *car = FindPlayerVehicle();
+	return car && car->IsCar() ? DISGUISE_CAR : DISGUISE_NONE; // same clothes, hidden inside
+}
+
+static bool
+Clear(const CVector &from, const CVector &to)
+{
+	return CWorld::GetIsLineOfSightClear(from, to, true, false, false, true, false, false, false);
+}
+
+static bool
+AnyoneSeesPlayer(CPlayerPed *player, int disguise)
+{
+	static const float touchRange[] = { COPSIGHT_TOUCH_RANGE, 4.0f, 2.5f };
+	static const float footRange[] = { COPSIGHT_FOOT_RANGE, 14.0f, 0.0f };
+	static const float carRange[] = { COPSIGHT_CAR_RANGE, 18.0f, 0.0f };
+	CVector target = FindPlayerCoors();
+	target.z += 0.5f;
+	bool shooting = player->m_nPedState == PED_ATTACK && !player->GetWeapon()->IsTypeMelee();
+
+	CPedPool *peds = CPools::GetPedPool();
+	for (int i = peds->GetSize() - 1; i >= 0; i--) {
+		CPed *cop = peds->GetSlot(i);
+		if (!cop || cop->m_nPedType != PEDTYPE_COP || cop->DyingOrDead())
+			continue;
+
+		bool inCar = cop->InVehicle();
+		CVector eyes = inCar ? cop->m_pMyVehicle->GetPosition() : cop->GetPosition();
+		eyes.z += inCar ? 1.0f : 0.7f;
+		CVector diff = target - eyes;
+		float dist = diff.Magnitude();
+
+		if (dist < touchRange[disguise])
+			return true;
+		if (shooting && dist < COPSIGHT_SHOT_RANGE) // heard it
+			return true;
+		if (dist >= (inCar ? carRange[disguise] : footRange[disguise]))
+			continue;
+		// on foot they cannot see behind themselves, in a car they use the mirrors
+		if (!inCar && DotProduct2D(diff, cop->GetForward()) < -0.2f * dist)
+			continue;
+		if (Clear(eyes, target))
+			return true;
+	}
+
+	// from the air a different car or coat is a different person
+	for (int i = 0; i < NUM_HELIS && disguise == DISGUISE_NONE; i++) {
+		CHeli *heli = CHeli::pHelis[i];
+		if (!heli || heli->m_heliType == HELI_TYPE_CATALINA || heli->m_heliStatus == HELI_STATUS_SHOT_DOWN
+			|| heli->m_heliStatus == HELI_STATUS_FLY_AWAY)
+			continue;
+		if ((target - heli->GetPosition()).Magnitude2D() < COPSIGHT_HELI_RANGE && Clear(heli->GetPosition(), target))
+			return true;
+	}
+
+	return false;
+}
+
+void
+Update(void)
+{
+	CPlayerPed *player = FindPlayerPed();
+	if (!bEnableCopSight || !player || !player->m_pWanted || player->m_pWanted->GetWantedLevel() == 0) {
+		active = false;
+		lastLevel = 0;
+		return;
+	}
+	if (!player->GetClump()) // changing clothes
+		return;
+
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	// new stars: they know where the crime happened
+	if (!active || now < lastSeenTime) {
+		active = true;
+		lastSeen = FindPlayerCoors();
+		lastSeenTime = now;
+		nextCheck = now;
+		wanted = CurrentLook(player);
+		lastLevel = player->m_pWanted->GetWantedLevel();
+		return;
+	}
+	// another star means somebody saw you do it
+	int level = player->m_pWanted->GetWantedLevel();
+	if (level > lastLevel) {
+		lastSeen = FindPlayerCoors();
+		lastSeenTime = now;
+		wanted = CurrentLook(player);
+	}
+	lastLevel = level;
+	if (now < nextCheck && nextCheck - now <= COPSIGHT_CHECK_MS)
+		return;
+	nextCheck = now + COPSIGHT_CHECK_MS;
+
+	int disguise = IsLost() ? Disguise(player) : DISGUISE_NONE;
+	if (AnyoneSeesPlayer(player, disguise)) {
+		lastSeen = FindPlayerCoors();
+		lastSeenTime = now;
+		wanted = CurrentLook(player);
+		disguise = DISGUISE_NONE;
+	}
+
+	// nobody is looking for this person: one star less every now and then.
+	// Mission scripts rely on the stars they gave, leave those.
+	if (disguise != DISGUISE_FULL || CTheScripts::IsPlayerOnAMission()) {
+		nextDrop = now + COPSIGHT_DROP_MS;
+		return;
+	}
+	SmartAI::HelpDisguised();
+	if (now >= nextDrop) {
+		nextDrop = now + COPSIGHT_DROP_MS;
+		lastLevel = level - 1;
+		player->SetWantedLevel(level - 1);
+	}
+}
+
+void
+Remember(void)
+{
+	wanted = CurrentLook(FindPlayerPed());
+}
+
+void
+Report(const CVector &where)
+{
+	if (!bEnableCopSight)
+		return;
+	active = true;
+	lastSeen = where;
+	lastSeenTime = CTimer::GetTimeInMilliseconds() - COPSIGHT_MEMORY_MS - 1;
+	lastLevel = FindPlayerPed()->m_pWanted->GetWantedLevel();
+}
+
+bool
+IsLost(void)
+{
+	return bEnableCopSight && active && CTimer::GetTimeInMilliseconds() - lastSeenTime > COPSIGHT_MEMORY_MS;
+}
+
+CVector
+PlayerCoors(void)
+{
+	return IsLost() ? lastSeen : FindPlayerCoors();
+}
+
+CVector
+SearchPoint(int seed)
+{
+	uint32 lostFor = CTimer::GetTimeInMilliseconds() - lastSeenTime;
+	// each cop takes another direction, new one every 6 seconds, going wider with time
+	int step = lostFor / 6000;
+	int slot = seed & 15;
+
+	// finding a path node is slow, so remember the answer
+	static CVector cache[16];
+	static uint32 cacheSeen[16];
+	static int cacheStep[16];
+	if (cacheSeen[slot] != lastSeenTime + 1 || cacheStep[slot] != step) {
+		float angle = ((slot * 67 + step * 101) % 360) * PI / 180.0f;
+		float radius = Min(4.0f + step * 6.0f, 28.0f);
+		CVector spot = lastSeen + CVector(Cos(angle) * radius, Sin(angle) * radius, 0.0f);
+		// snap to the pavement so it is not inside a building
+		int node = ThePaths.FindNodeClosestToCoors(spot, PATH_PED, 20.0f);
+		cache[slot] = node >= 0 ? ThePaths.m_pathNodes[node].GetPosition() : lastSeen;
+		cacheSeen[slot] = lastSeenTime + 1;
+		cacheStep[slot] = step;
+	}
+	return cache[slot];
+}
+}
 
 CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 {
@@ -349,7 +585,7 @@ CCopPed::CopAI(void)
 	if (wantedLevel > 0) {
 		if (!m_bIsDisabledCop) {
 			// Turn and shoot the player's vehicle, if possible
-			if (!m_bIsInPursuit && !GetWeapon()->IsTypeMelee() && FindPlayerVehicle() && m_fDistanceToTarget < CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_fRange) {
+			if (!m_bIsInPursuit && !CopSight::IsLost() && !GetWeapon()->IsTypeMelee() && FindPlayerVehicle() && m_fDistanceToTarget < CWeaponInfo::GetWeaponInfo(GetWeapon()->m_eWeaponType)->m_fRange) {
 				if (FindPlayerVehicle()->m_vecMoveSpeed.Magnitude2D() > 0.1f) {
 					CVector2D distToVeh = GetPosition() - FindPlayerVehicle()->GetPosition();
 					distToVeh.Normalise();
@@ -479,7 +715,7 @@ CCopPed::CopAI(void)
 					}
 				}
 			} else {
-				if (m_fDistanceToTarget < weaponRange) {
+				if (m_fDistanceToTarget < weaponRange && !CopSight::IsLost()) {
 					CVector gunPos = weaponInfo->m_vecFireOffset;
 					TransformToNode(gunPos, PED_HANDR);
 
@@ -527,7 +763,7 @@ CCopPed::CopAI(void)
 						if (m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT && m_objective != OBJECTIVE_HASSLE_CHAR && CharCreatedBy == RANDOM_CHAR) {
 							for (int i = 0; i < m_numNearPeds; i++) {
 								CPed *nearPed = m_nearPeds[i];
-								if (nearPed->CharCreatedBy == RANDOM_CHAR) {
+								if (nearPed->CharCreatedBy == RANDOM_CHAR && !SmartAI::IsCrew(nearPed)) {
 									if ((nearPed->m_nPedType == PEDTYPE_CRIMINAL || nearPed->IsGangMember())
 										&& nearPed->IsPedInControl()) {
 
@@ -716,7 +952,9 @@ CCopPed::ProcessControl(void)
 
 				if (!bDuckAndCover && Seek()) {
 					CVehicle *playerVeh = FindPlayerVehicle();
-					if (!playerVeh && player && player->EnteringCar()) {
+					if (CopSight::IsLost()) {
+						SetMoveState(PEDMOVE_STILL);
+					} else if (!playerVeh && player && player->EnteringCar()) {
 						SetArrestPlayer(player);
 					} else if (1.5f + GetPosition().z <= m_vecSeekPos.z || GetPosition().z - 0.3f >= m_vecSeekPos.z) {
 						SetMoveState(PEDMOVE_STILL);

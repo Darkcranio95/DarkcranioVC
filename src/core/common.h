@@ -421,6 +421,7 @@ extern bool bEnableSwimming;
 #ifdef CLIMBING
 extern bool bEnableClimbing;
 #endif
+extern bool bEnableCopSight; // cops only know where they last saw you
 #ifdef FIRING_AND_AIMING
 extern bool bEnableFiringAndAiming;
 extern bool bEnableDriveByShooting;

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "main.h"
 #include "Particle.h"
@@ -183,6 +184,9 @@ CPed::SetObjective(eObjective newObj, void *entity)
 		return;
 
 	if (entity == this)
+		return;
+
+	if ((newObj == OBJECTIVE_KILL_CHAR_ON_FOOT || newObj == OBJECTIVE_KILL_CHAR_ANY_MEANS) && SmartAI::IsOffLimits(this, (CPed*)entity))
 		return;
 
 	if (m_attachedTo && newObj != OBJECTIVE_KILL_CHAR_ON_FOOT && newObj != OBJECTIVE_KILL_CHAR_ANY_MEANS && newObj != OBJECTIVE_DESTROY_OBJECT && newObj != OBJECTIVE_DESTROY_CAR)
@@ -809,6 +813,38 @@ CPed::ProcessObjective(void)
 			distWithTarget = targetCarOrHisPos - carOrOurPos;
 		}
 
+		// Cops who lost the player search around the last seen spot instead of
+		// walking straight to where the player really is.
+		if (m_nPedType == PEDTYPE_COP && CharCreatedBy == RANDOM_CHAR && !bInVehicle && !bKindaStayInSamePlace
+			&& (m_objective == OBJECTIVE_KILL_CHAR_ON_FOOT || m_objective == OBJECTIVE_KILL_CHAR_ANY_MEANS)
+			&& m_pedInObjective && m_pedInObjective->IsPlayer() && CopSight::IsLost()) {
+			if (m_nPedState == PED_ATTACK || m_nPedState == PED_AIM_GUN || m_nPedState == PED_FIGHT
+				|| m_nPedState == PED_SEEK_ENTITY) {
+				ClearPointGunAt();
+				ClearLookFlag();
+				SetIdle();
+			}
+			if (bIsDucking)
+				ClearDuck();
+			bIsPointingGunAt = false;
+			CVector spot = CopSight::SearchPoint(m_randomSeed);
+			if ((spot - GetPosition()).MagnitudeSqr2D() > sq(2.0f)) {
+				SetSeek(spot, 1.5f);
+				SetMoveState(PEDMOVE_RUN);
+			} else {
+				SetIdle();
+				SetMoveState(PEDMOVE_STILL);
+			}
+			SetMoveAnim();
+			return;
+		}
+
+		// flanking and cover, for cops who can see the player and for gangs
+		if (SmartAI::CombatMove(this)) {
+			SetMoveAnim();
+			return;
+		}
+
 		switch (m_objective) {
 			case OBJECTIVE_WAIT_ON_FOOT:
 				if (GetPedState() == PED_DRIVING)
@@ -1256,7 +1292,7 @@ CPed::ProcessObjective(void)
 						if (m_carInObjective && m_carInObjective->m_fHealth > 0.0f) {
 							distWithTarget = m_carInObjective->GetPosition() - GetPosition();
 							if (!bInVehicle) {
-								if (nEnterCarRangeMultiplier * ENTER_CAR_MAX_DIST < distWithTarget.Magnitude()) {
+								if ((SmartAI::IsCrew(this) ? 3 : nEnterCarRangeMultiplier) * ENTER_CAR_MAX_DIST < distWithTarget.Magnitude()) {
 									if (!m_carInObjective->pDriver && !m_carInObjective->GetIsOnScreen() && !GetIsOnScreen())
 										WarpPedToNearEntityOffScreen(m_carInObjective);
 
@@ -2278,7 +2314,7 @@ CPed::ReactToAttack(CEntity *attacker)
 
 			} else {
 				if (m_pedStats->m_fear <= 100 - attackerPed->m_pedStats->m_temper) {
-					if (m_pedStats != attackerPed->m_pedStats) {
+					if (m_pedStats != attackerPed->m_pedStats || SmartAI::IsCrew(attackerPed)) { // his own gang hired out against him
 						if (IsGangMember() || m_nPedType == PEDTYPE_EMERGENCY || m_nPedType == PEDTYPE_FIREMAN) {
 							RegisterThreatWithGangPeds(attackerPed);
 						}
@@ -5462,11 +5498,13 @@ CPed::RegisterThreatWithGangPeds(CEntity *attacker)
 			} else
 				return;
 
-			if (attackerPed && (attackerPed->IsPlayer() || attackerPed->IsGangMember())) {
+			// or after a hired man of theirs shot one, they would all be afraid of each other
+			if (attackerPed && (attackerPed->IsPlayer() || attackerPed->IsGangMember() && attackerPed->m_nPedType != m_nPedType)) {
 				for (int i = 0; i < m_numNearPeds; ++i) {
 					CPed *nearPed = m_nearPeds[i];
 					if (nearPed->IsPointerValid()) {
-						if (nearPed->CharCreatedBy == RANDOM_CHAR && nearPed != this && nearPed->m_nPedType == m_nPedType)
+						if (nearPed->CharCreatedBy == RANDOM_CHAR && nearPed != this && nearPed->m_nPedType == m_nPedType
+							&& !SmartAI::IsOffLimits(nearPed, attackerPed))
 							nearPed->m_fearFlags |= CPedType::GetFlag(attackerPed->m_nPedType);
 					}
 				}

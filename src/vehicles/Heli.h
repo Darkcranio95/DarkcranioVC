@@ -34,6 +34,15 @@ enum
 };
 
 
+enum
+{
+	HELI_STATUS_HOVER,
+	HELI_STATUS_CHASE_PLAYER,
+	HELI_STATUS_FLY_AWAY,
+	HELI_STATUS_SHOT_DOWN,
+	HELI_STATUS_HOVER2,
+};
+
 class CHeli : public CVehicle
 {
 public:

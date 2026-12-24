@@ -5906,6 +5906,33 @@ Colócate frente a un muro o una valla y pulsa ~h~~k~~PED_JUMPING~~w~ para ~h~tr
 [CLIMBH2]
 Si estás colgado de un borde, pulsa ~h~~k~~PED_JUMPING~~w~ otra vez para ~h~subir~w~, o ~h~~k~~VEHICLE_ENTER_EXIT~~w~ para soltarte.
 
+[FEM_CSI]
+Visión policial
+
+[FEM_SAI]
+IA mejorada
+
+[CRWHIRE]
+Mantén ~h~#~w~ (mando: L1 + arriba) para contratar a este pandillero por $500.
+
+[CRWHELP]
+Contratado. Pulsa ~h~#~w~ para que tu equipo espere o te siga, mantén para despedirlo. Se va cuando empieza una misión.
+
+[CRWSTAY]
+Tu equipo espera aquí.
+
+[CRWCOME]
+Tu equipo te sigue.
+
+[CRWBYE]
+Tu equipo se marcha.
+
+[CRWMONY]
+Necesitas $500 para contratarlo.
+
+[DSCLOST]
+Nuevo aspecto: la policía ya no te reconoce. No te metas en líos y perderás las estrellas.
+
 [HELP27]
 Pulsa ~h~~k~~VEHICLE_TURRETUP~~w~ o ~h~~k~~VEHICLE_TURRETDOWN~~w~ para equilibrar tu peso en la moto.
 

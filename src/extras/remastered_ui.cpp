@@ -4,7 +4,7 @@
 
 namespace RemasteredUI {
 bool MoneyLeadingZeros = true;
-int ScreenCount = 0;
+int ScreenCount = 14;
 
 void ClampSettings()
 {

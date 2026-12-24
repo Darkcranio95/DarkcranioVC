@@ -16,7 +16,7 @@ int main()
 {
 	using namespace RemasteredUI;
 	char text[32];
-	Check(MoneyLeadingZeros && ScreenCount == 0, "stock defaults");
+	Check(MoneyLeadingZeros && ScreenCount == 14, "defaults");
 	Check(FormatMoney(text, sizeof(text), 42) && !std::strcmp(text, "$00000042"), "stock money");
 	MoneyLeadingZeros = false;
 	Check(FormatMoney(text, sizeof(text), 42) && !std::strcmp(text, "$42"), "unpadded money");
@@ -24,7 +24,8 @@ int main()
 	Check(FormatMoney(text, sizeof(text), INT_MIN) && !std::strcmp(text, "$-2147483648"), "signed money bounds");
 	Check(!FormatMoney(text, 2, 42) && !*text, "truncated money is rejected");
 	Check(!FormatMoney(nullptr, 10, 42), "null money destination");
-	Check(!FormatLoadingScreenName(text, sizeof(text), 5) && !*text, "stock splash remains disabled");
+	ScreenCount = 0;
+	Check(!FormatLoadingScreenName(text, sizeof(text), 5) && !*text, "stock splash remains available");
 	ScreenCount = 14;
 	for (unsigned i = 0; i < 14; ++i) {
 		char expected[32];

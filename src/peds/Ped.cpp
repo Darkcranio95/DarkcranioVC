@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "main.h"
 #include "Pools.h"
@@ -894,6 +895,9 @@ CPed::SetMoveAnim(void)
 				else
 					animAssoc->speed = 1.2f - m_randomSeed * 0.4f / MYRAND_MAX;
 			}
+			// no slow runners in the crew
+			if (m_nMoveState == PEDMOVE_RUN && SmartAI::IsCrew(this))
+				animAssoc->speed = Max(animAssoc->speed, 1.2f);
 		}
 	}
 }
@@ -2436,7 +2440,10 @@ CPed::ProcessControl(void)
 				m_nPedStateTimer = 0;
 			}
 		} else if (!GetPedAttractorManager()->IsInQueue(this, m_attractor)) {
-			if (m_panicCounter == 50 && IsPedInControl()) {
+			if (m_panicCounter == 50 && IsPedInControl() && SmartAI::IsCrew(this)) {
+				// does not give up and wander off like the others: a few steps to the side, then on again
+				StepAside();
+			} else if (m_panicCounter == 50 && IsPedInControl()) {
 				SetWaitState(WAITSTATE_STUCK, nil);
 				// Leftover
 				/*
@@ -2500,6 +2507,8 @@ CPed::ProcessControl(void)
 									((CCopPed*)this)->field_624++;
 
 								SetWaitState(WAITSTATE_LOOK_ABOUT, nil);
+							} else if (SmartAI::IsCrew(this)) {
+								StepAside();
 							} else {
 								SetWaitState(WAITSTATE_PLAYANIM_TAXI, nil);
 								m_headingRate = 0.0f;
@@ -2516,7 +2525,7 @@ CPed::ProcessControl(void)
 							TurnBody();
 						}
 					} else {
-						if (m_nPedType != PEDTYPE_COP && neededTurn < DEGTORAD(15.0f) && m_nWaitState == WAITSTATE_FALSE) {
+						if (m_nPedType != PEDTYPE_COP && neededTurn < DEGTORAD(15.0f) && m_nWaitState == WAITSTATE_FALSE && !SmartAI::IsCrew(this)) {
 							if ((m_nStoredMoveState == PEDMOVE_RUN || m_nStoredMoveState == PEDMOVE_SPRINT) && m_vecDamageNormal.z < 0.3f) {
 								CAnimBlendAssociation *runAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_RUN);
 								if (!runAssoc)
@@ -2699,7 +2708,8 @@ CPed::ProcessControl(void)
 
 							if (collidingVeh != m_pCurrentPhysSurface || IsPlayer()) {
 								if (!bVehEnterDoorIsBlocked) {
-									if (collidingVeh->GetStatus() != STATUS_PLAYER || CharCreatedBy == MISSION_CHAR) {
+									if (collidingVeh->GetStatus() != STATUS_PLAYER || CharCreatedBy == MISSION_CHAR
+										|| SmartAI::IsCrew(this)) { // everybody else walks off after bumping into your car
 
 										if (m_nPedState == PED_SEEK_CAR) {
 											SetDirectionToWalkAroundObject(collidingVeh);
@@ -4057,6 +4067,16 @@ CPed::SetDirectionToWalkAroundVehicle(CVehicle* veh)
 }
 
 void
+CPed::StepAside(void)
+{
+	m_panicCounter = 0;
+	m_fRotationDest = CGeneral::LimitRadianAngle(m_fRotationCur + (CGeneral::GetRandomNumber() & 1 ? HALFPI : -HALFPI));
+	m_actionX = 0.0f;
+	m_actionY = 0.0f;
+	m_nPedStateTimer = CTimer::GetTimeInMilliseconds() + 700;
+}
+
+void
 CPed::SetDirectionToWalkAroundObject(CEntity *obj)
 {
 	float distLimitForTimer = 8.0f;
@@ -5022,7 +5042,8 @@ CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 	if (ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER) {
 		for (int i = 0; i < veh->m_nNumMaxPassengers; ++i) {
 			CPed *passenger = veh->pPassengers[i];
-			if (passenger && !passenger->bStayInCarOnJack && !passenger->bHeldHostageInCar && (passenger->m_leader != ped || !ped->bIsLeader)) {
+			if (passenger && !passenger->bStayInCarOnJack && !passenger->bHeldHostageInCar && (passenger->m_leader != ped || !ped->bIsLeader)
+				&& !(SmartAI::IsCrew(ped) && SmartAI::IsCrew(passenger))) {
 				passenger->SetObjective(OBJECTIVE_LEAVE_CAR, veh);
 				passenger->m_leaveCarTimer = CTimer::GetTimeInMilliseconds();
 			}
@@ -6897,6 +6918,8 @@ CPed::WanderPath(void)
 		m_pNextPathNode = previousLastNode;
 		SetWaitState(WAITSTATE_DOUBLEBACK, nil);
 		Say(SOUND_PED_WAIT_DOUBLEBACK);
+	} else if (SmartAI::IgnoreTrafficLights() && m_pNextPathNode != previousLastNode) {
+		// straight across
 	} else if (ThePaths.TestForPedTrafficLight(m_pLastPathNode, m_pNextPathNode)) {
 		SetWaitState(WAITSTATE_TRAFFIC_LIGHTS, nil);
 	} else if (ThePaths.TestCrossesRoad(m_pLastPathNode, m_pNextPathNode)) {
@@ -8223,10 +8246,12 @@ CPed::SeekCar(void)
 		}
 	}
 	bool foundBetterPosToSeek = PossiblyFindBetterPosToSeekCar(&dest, vehToSeek);
+	if (!foundBetterPosToSeek && SmartAI::IsCrew(this))
+		foundBetterPosToSeek = SmartAI::WalkAroundCar(this, vehToSeek, dest);
 	m_vecSeekPos = dest;
 	float distToDestSqr = (m_vecSeekPos - GetPosition()).MagnitudeSqr();
 
-	if (bIsRunning ||
+	if (bIsRunning || SmartAI::IsCrew(this) ||
 		vehToSeek->pDriver && distToDestSqr > sq(2.0f) && (Abs(vehToSeek->m_vecMoveSpeed.x) > 0.01f || Abs(vehToSeek->m_vecMoveSpeed.y) > 0.01f))
 		SetMoveState(PEDMOVE_RUN);
 	else if (distToDestSqr < sq(2.0f))
@@ -8242,8 +8267,15 @@ CPed::SeekCar(void)
 	else
 		bVehEnterDoorIsBlocked = false;
 
+	// Seek picks the speed again, the crew has to keep running there too
+	bool wasRunning = bIsRunning;
+	if (SmartAI::IsCrew(this))
+		bIsRunning = true;
+	bool arrived = Seek();
+	bIsRunning = wasRunning;
+
 	// Arrived to the car
-	if (Seek()) {
+	if (arrived) {
 		if (!foundBetterPosToSeek) {
 			if (1.6f + GetPosition().z > dest.z && GetPosition().z - 0.5f < dest.z) {
 #ifdef GTA_TRAIN
@@ -9131,9 +9163,9 @@ CPed::Wait(void)
 
 		case WAITSTATE_TRAFFIC_LIGHTS:
 			if (CTimer::GetTimeInMilliseconds() > m_nWaitTimer) {
-				if (CTrafficLights::LightForPeds() == PED_LIGHTS_WALK) {
+				if (CTrafficLights::LightForPeds() == PED_LIGHTS_WALK || SmartAI::IgnoreTrafficLights()) {
 					ClearWaitState();
-					SetMoveState(PEDMOVE_WALK);
+					SetMoveState(SmartAI::IgnoreTrafficLights() ? PEDMOVE_RUN : PEDMOVE_WALK);
 				}
 			}
 			break;

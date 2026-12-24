@@ -6245,6 +6245,33 @@ Stelle dich vor eine Mauer oder einen Zaun und drücke die ~h~~k~~PED_JUMPING~~w
 [CLIMBH2]
 Wenn du an einer Kante hängst, drücke erneut die ~h~~k~~PED_JUMPING~~w~, um dich ~h~hochzuziehen~w~, oder die ~h~~k~~VEHICLE_ENTER_EXIT~~w~, um loszulassen.
 
+[FEM_CSI]
+Polizeisicht
+
+[FEM_SAI]
+Schlauere KI
+
+[CRWHIRE]
+Halte ~h~#~w~ (Gamepad: L1 + Steuerkreuz hoch), um dieses Gangmitglied für $500 anzuheuern.
+
+[CRWHELP]
+Angeheuert. Tippe ~h~#~w~, damit deine Leute warten oder folgen, halte es, um sie wegzuschicken. Sie gehen, wenn eine Mission beginnt.
+
+[CRWSTAY]
+Deine Leute warten hier.
+
+[CRWCOME]
+Deine Leute folgen dir.
+
+[CRWBYE]
+Deine Leute gehen.
+
+[CRWMONY]
+Du brauchst $500, um ihn anzuheuern.
+
+[DSCLOST]
+Neuer Look: Die Polizei erkennt dich nicht mehr. Halte dich bedeckt, dann verlierst du deine Sterne.
+
 [HELP27]
 Drücke ~h~~k~~VEHICLE_TURRETUP~~w~ oder ~h~~k~~VEHICLE_TURRETDOWN~~w~ um dein Gewicht auf einem Motorrad zu verlagern.
 

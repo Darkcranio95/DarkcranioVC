@@ -2801,11 +2801,15 @@ CCamera::DrawBordersForWideScreen(void)
 	if(m_BlurType == MOTION_BLUR_NONE || m_BlurType == MOTION_BLUR_LIGHT_SCENE)
 		SetMotionBlurAlpha(80);
 
+	// Start past the screen edge. In D3D9 the first row and column are centred on the edge itself,
+	// so with multisampling a rect that begins at 0 covers only half of them and the picture shows through.
+	float past = m_WideScreenOn ? 2.0f : 0.0f;
+
 	// top border
-	CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, top), CRGBA(0, 0, 0, 255));
+	CSprite2d::DrawRect(CRect(-past, -past, SCREEN_WIDTH + past, top), CRGBA(0, 0, 0, 255));
 
 	// bottom border
-	CSprite2d::DrawRect(CRect(0.0f, bottom, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, 255));
+	CSprite2d::DrawRect(CRect(-past, bottom, SCREEN_WIDTH + past, SCREEN_HEIGHT + past), CRGBA(0, 0, 0, 255));
 }
 
 

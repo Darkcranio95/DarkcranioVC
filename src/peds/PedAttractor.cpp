@@ -800,3 +800,6 @@ bool CPedAttractorManager::IsApproachable(C2dEffect* pEffect, const CMatrix& mat
 	}
 	return false;
 }
+
+#include "SmartAI.inl"
+#include "SmartWorld.inl"

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 #ifdef MODLOADER
 #include "modloader.h"
 #endif
@@ -572,7 +573,7 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 
 	// Yeah, float
 	float maxPossiblePedsForArea = (zoneInfo.pedDensity + zoneInfo.carDensity) * playerInfo->m_fRoadDensity * PedDensityMultiplier
-		* CIniFile::PedNumberMultiplier * missionAndWeatherMult;
+		* CIniFile::PedNumberMultiplier * missionAndWeatherMult * SmartAI::PedDensity();
 	maxPossiblePedsForArea = Min(maxPossiblePedsForArea, selectedMaxPeds);
 
 	// drivers are peds too, but they must not take the places of pedestrians
@@ -1100,7 +1101,7 @@ CPopulation::ManagePopulation(void)
 #endif
 		CPed *ped = CPools::GetPedPool()->GetSlot(poolIndex);
 
-		if (ped && !ped->IsPlayer() && ped->CanBeDeleted() && !ped->bInVehicle) {
+		if (ped && !ped->IsPlayer() && ped->CanBeDeleted() && !ped->bInVehicle && !SmartAI::KeepPed(ped)) {
 			uint32 timeSinceDeath = CTimer::GetTimeInMilliseconds() - ped->m_bloodyFootprintCountOrDeathTime;
 			if (ped->m_nPedState == PED_DEAD && (timeSinceDeath > 30000 || CDarkel::FrenzyOnGoing() && timeSinceDeath > 15000))
 				ped->bFadeOut = true;
