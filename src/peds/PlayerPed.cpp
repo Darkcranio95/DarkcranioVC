@@ -470,11 +470,47 @@ void CPlayerPed::ProcessSwimming(void)
 			}
 		}
 
-		CColPoint hitForwardPoint;
-		CColPoint hitBackwardPoint;
-		CColPoint hitJumpBPoint;
+#ifdef CLIMBING
+		// only from the slow strokes, not while racing along
+		if (!pad->GetSprint() || bIsTiredSwimmingFast || !curSwimCrawlAssoc)
+			JumpOutOfWater();
+#endif
 	}
 }
+
+#ifdef CLIMBING
+// Grab the ledge in front, or leap up and try again on the way.
+// Reaches about 1.6 m above the water at once, 2.5 m with the leap.
+void CPlayerPed::JumpOutOfWater(void)
+{
+	bIsSwimming = false;
+	bIsLanding = false;	// stays set after jumping into the water
+	bAffectedByGravity = true;
+	m_nLastPedState = PED_NONE;
+	RemoveSwimAnims();
+	CAnimManager::BlendAnimation(GetClump(), m_animGroup, ANIM_STD_IDLE, 6.0f);	// jump and climb only blend on top of something
+	AddWeaponModel(GetWeapon()->GetInfo()->m_nModelId);
+	DMAudio.PlayOneShot(m_audioEntityId, SOUND_SPLASH, 0.0f);
+
+	CColPoint hitForwardPoint;
+	CColPoint hitBackwardPoint;
+	CColPoint hitJumpBPoint;
+	if (CanPedClimbingThis(hitForwardPoint, hitBackwardPoint, hitJumpBPoint)) {
+		StartClimbing(hitForwardPoint, hitBackwardPoint, hitJumpBPoint);
+		return;
+	}
+
+	SetPedState(PED_JUMP);
+	bIsSwimJumping = true;
+	bIsReadyToClimbing = !CGame::IsInInterior() || bClimbingInInteriors;	// looks for a ledge every frame
+	bIsStanding = false;
+	bIsInTheAir = true;
+	m_fRotationDest = m_fRotationCur;
+	m_vecMoveSpeed = GetForward() * 0.04f;
+	ApplyMoveForce(0.0f, 0.0f, 8.5f);	// same as the jump on land
+	currentJumpGlideAnim = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_JUMP_GLIDE, 8.0f);
+}
+#endif
 #endif
 
 #ifdef FIRING_AND_AIMING

@@ -127,6 +127,9 @@ public:
 #endif
 #ifdef CUSTOM_SWIMMING
 	void ProcessSwimming(void);
+#ifdef CLIMBING
+	void JumpOutOfWater(void);
+#endif
 #endif
 #if defined FIRING_AND_AIMING && defined FIRST_PERSON
 	void ProcessAiming(void);

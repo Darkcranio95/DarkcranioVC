@@ -411,6 +411,7 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 
 #ifdef CLIMBING
 	bIsReadyToClimbing = false;
+	bIsSwimJumping = false;
 
 	bIsClimbing = false;
 
@@ -1902,6 +1903,9 @@ CPed::ProcessBuoyancy(void)
 #endif
 
 #if defined CLIMBING && defined CUSTOM_SWIMMING
+	if (bIsStanding || bIsClimbing || bInVehicle || DyingOrDead())
+		bIsSwimJumping = false;
+
 	if (bIsClimbing)
 		return;
 #endif
@@ -1961,6 +1965,11 @@ CPed::ProcessBuoyancy(void)
 		if (bEnableSwimming) {
 			if (buoyancyImpulse.z / m_fMass > GRAVITY * CTimer::GetTimeStep()
 				|| mod_Buoyancy.m_waterlevel > GetPosition().z + 0.2f) {
+#ifdef CLIMBING
+				if (bIsSwimJumping && m_vecMoveSpeed.z > 0.0f) {
+					// on the way up, do not get caught by the water again
+				} else
+#endif
 				if (IsPlayer() && !bIsSwimming && !DyingOrDead()) {
 					RemoveWeaponModel(GetWeapon()->GetInfo()->m_nModelId);
 
@@ -1975,7 +1984,11 @@ CPed::ProcessBuoyancy(void)
 					ClearLook();
 					ClearAimFlag();
 
+#ifdef CLIMBING
+					if (m_nPedState == PED_JUMP && !bIsSwimJumping) {
+#else
 					if (m_nPedState == PED_JUMP) {
+#endif
 						CAnimBlendAssociation* swimTreadAssoc = CAnimManager::BlendAnimation(GetClump(), ASSOCGRP_STD, ANIM_STD_SWIM_TREAD, 4.0f);
 						swimTreadAssoc->SetFinishCallback(PedLandCB, this);
 						bIsLanding = true;
@@ -1986,6 +1999,7 @@ CPed::ProcessBuoyancy(void)
 
 					#ifdef CLIMBING
 					bIsReadyToClimbing = false;
+					bIsSwimJumping = false;
 #endif
 
 					bIsInTheAir = false;

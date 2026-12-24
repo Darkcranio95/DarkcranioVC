@@ -675,6 +675,7 @@ public:
 	static float playerVerticalVelocityAtWhichStartsToFall;
 
 	bool bIsReadyToClimbing;
+	bool bIsSwimJumping;	// leapt out of the water, not back in it or on land yet
 
 	bool bIsClimbing;
 
