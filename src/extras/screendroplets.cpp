@@ -32,6 +32,7 @@ RwTexture *ScreenDroplets::ms_screenTex;
 
 bool ScreenDroplets::ms_enabled = true;
 bool ScreenDroplets::ms_movingEnabled = true;
+bool ScreenDroplets::ms_bUserEnabled = true;
 
 ScreenDroplets::ScreenDrop ScreenDroplets::ms_drops[ScreenDroplets::MAXDROPS];
 int ScreenDroplets::ms_numDrops;

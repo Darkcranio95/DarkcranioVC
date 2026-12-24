@@ -416,6 +416,8 @@ CHeli::ProcessControl(void)
 	// Find angular speed
 	float targetAngularSpeed;
 	m_fAngularSpeed *= Pow(0.995f, CTimer::GetTimeStep());
+	// a huge angle would make the wrapping loops below run forever
+	m_fAngularSpeed = Clamp(m_fAngularSpeed, -0.1f, 0.1f);
 	if(fTargetDist < 8.0f)
 		targetAngularSpeed = 0.0f;
 	else{
@@ -949,7 +951,11 @@ CHeli::UpdateHelis(void)
 				CVector pos = pHelis[i]->GetPosition() - 2.5f*pHelis[i]->GetForward();
 				CExplosion::AddExplosion(nil, nil, EXPLOSION_HELI2, pos, 0);
 			}else
+#ifdef FIX_HIGH_FPS_BUGS
+				pHelis[i]->m_fAngularSpeed *= Pow(1.03f, CTimer::GetTimeStepFix());
+#else
 				pHelis[i]->m_fAngularSpeed *= 1.03f;
+#endif
 		}
 	}
 

@@ -208,6 +208,7 @@ public:
 	void SetMP3BoostVolume     (uint8 nVolume);
 	void SetEffectsFadeVolume  (uint8 nVolume);
 	void SetMusicFadeVolume    (uint8 nVolume);
+	uint8 GetMusicFadeVolume   (void) const { return m_nMusicFadeVolume; }
 	void SetMonoMode           (bool8 nMode);
 	
 	bool8 LoadSampleBank    (uint8 nBank);

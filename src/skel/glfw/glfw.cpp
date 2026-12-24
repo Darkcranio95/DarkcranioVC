@@ -2883,6 +2883,7 @@ main(int argc, char *argv[])
 		if(FrontEndMenuManager.m_bWantToLoad) {
 			CGame::ShutDownForRestart();
 			CGame::InitialiseWhenRestarting();
+			HoldLoadingScreen();
 			DMAudio.ChangeMusicMode(MUSICMODE_GAME);
 			LoadSplash(GetLevelSplashScreen(CGame::currLevel));
 			FrontEndMenuManager.m_bWantToLoad = false;

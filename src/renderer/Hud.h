@@ -52,6 +52,7 @@ class CHud
 {
 public:
 	static CSprite2d Sprites[NUM_HUD_SPRITES];
+	static CSprite2d RadioSprites[10];	// station pictures from the menu, in eRadioStations order
 	static wchar m_HelpMessage[HELP_MSG_LENGTH];
 	static wchar m_LastHelpMessage[HELP_MSG_LENGTH];
 	static uint32 m_HelpMessageState;
@@ -135,6 +136,7 @@ public:
 	static void SetVehicleName(wchar *name);
 	static void SetZoneName(wchar *name);
 	static void Shutdown();
+	static bool DrawRadioLogos(int station, int numStations);
 	static float DrawFadeState(DRAW_FADE_STATE, int);
 	static void ResetWastedText(void);
 };

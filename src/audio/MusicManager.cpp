@@ -1604,7 +1604,8 @@ cMusicManager::DisplayRadioStationName()
 	if (pCurrentStation == string) {
 		if (cDisplay == 0) return;
 #ifdef FIX_BUGS
-		cDisplay -= CTimer::GetLogicalFramesPassed();
+		// more than one frame can pass at once, don't wrap around and keep it on screen
+		cDisplay -= Min((uint32)cDisplay, (uint32)CTimer::GetLogicalFramesPassed());
 #else
 		cDisplay--;
 #endif
@@ -1612,6 +1613,11 @@ cMusicManager::DisplayRadioStationName()
 		pCurrentStation = string;
 		cDisplay = 60;
 	}
+
+	// stations show their menu picture; radio off and police/taxi radio stay as text
+	if (track >= WILDSTYLE && track <= USERTRACK
+		&& CHud::DrawRadioLogos(track, SampleManager.IsMP3RadioChannelAvailable() ? USERTRACK + 1 : WAVE + 1))
+		return;
 
 	CFont::SetJustifyOff();
 	CFont::SetBackgroundOff();

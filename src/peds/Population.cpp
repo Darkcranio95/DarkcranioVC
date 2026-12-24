@@ -550,7 +550,7 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 		if ((ms_nNumCop < maxCops || forceAddingCop) &&
 			(!playerInfo->m_pPed->bInVehicle &&
 				(CCarCtrl::NumLawEnforcerCars >= wantedInfo->m_MaximumLawEnforcerVehicles
-				|| CCarCtrl::NumRandomCars >= playerInfo->m_nTrafficMultiplier * CCarCtrl::CarDensityMultiplier
+				|| CCarCtrl::NumRandomCars >= playerInfo->m_nTrafficMultiplier * CCarCtrl::CarDensityMultiplier * TRAFFIC_MULTIPLIER
 				|| CCarCtrl::NumFiretrucksOnDuty + CCarCtrl::NumAmbulancesOnDuty + CCarCtrl::NumParkedCars
 				+ CCarCtrl::NumMissionCars + CCarCtrl::NumLawEnforcerCars + CCarCtrl::NumRandomCars >= CCarCtrl::MaxNumberOfCarsInUse) || forceAddingCop)) {
 			addCop = true;
@@ -575,7 +575,16 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 		* CIniFile::PedNumberMultiplier * missionAndWeatherMult;
 	maxPossiblePedsForArea = Min(maxPossiblePedsForArea, selectedMaxPeds);
 
-	if (ms_nTotalPeds < maxPossiblePedsForArea || addCop) {
+	// drivers are peds too, but they must not take the places of pedestrians
+	int numDrivers = 0;
+	CPedPool *pedPool = CPools::GetPedPool();
+	for (int i = pedPool->GetSize() - 1; i >= 0; i--) {
+		CPed *ped = pedPool->GetSlot(i);
+		if (ped && !ped->IsPlayer() && ped->InVehicle() && !ped->bCarPassenger)
+			numDrivers++;
+	}
+
+	if (ms_nTotalPeds < maxPossiblePedsForArea + numDrivers || addCop) {
 		int decisionThreshold = CGeneral::GetRandomNumberInRange(0, 1000);
 		if (decisionThreshold < zoneInfo.copPedThreshold || addCop) {
 			pedTypeToAdd = PEDTYPE_COP;

@@ -263,6 +263,10 @@ CAutomobile::ProcessControl(void)
 	CColModel *colModel;
 	float brake = 0.0f;
 
+	// keep the angles small, large values lose precision and the wheels stutter
+	for(i = 0; i < 4; i++)
+		m_aWheelRotation[i] = fmodf(m_aWheelRotation[i], TWOPI);
+
 	if(bUsingSpecialColModel)
 		colModel = &CWorld::Players[CWorld::PlayerInFocus].m_ColModel;
 	else

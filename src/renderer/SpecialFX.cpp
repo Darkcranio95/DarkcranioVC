@@ -1478,7 +1478,12 @@ CSpecialParticleStuff::UpdateBoatFoamAnimation(CMatrix* pMatrix)
 	CreateFoamAroundObject(pMatrix, 107.0f, 24.1f, 30.5f, 2);
 	uint32 prev = CTimer::GetPreviousTimeInMilliseconds();
 	uint32 cur = CTimer::GetTimeInMilliseconds();
+#ifdef FIX_HIGH_FPS_BUGS
+	// advance with the particles, otherwise the animation is over after a few of them
+	if (FrameInAnimation != 0 && CContinuousParticleEmitter::IsEmissionFrame()) {
+#else
 	if (FrameInAnimation != 0) {
+#endif
 		X += dX;
 		Y += dY;
 		Z += dZ;

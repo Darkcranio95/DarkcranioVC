@@ -48,6 +48,7 @@ public:
 	bool m_bIsDrugRunCesna;
 	bool m_bIsDropOffCesna;
 	bool m_bTempPlane;
+	bool m_bHasCollisionVelocity; // rouz edit (ChatGPT)
 
 	CPlane(int32 id, uint8 CreatedBy);
 	~CPlane(void);
@@ -56,6 +57,7 @@ public:
 	void SetModelIndex(uint32 id);
 	void DeleteRwObject(void);
 	void ProcessControl(void);
+	void ProcessCollision(void); // rouz edit (ChatGPT)
 	void PreRender(void);
 	void Render(void);
 	void FlagToDestroyWhenNextProcessed() { bRemoveFromWorld = true; }

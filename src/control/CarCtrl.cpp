@@ -141,7 +141,7 @@ CCarCtrl::GenerateOneRandomCar()
 	CZoneInfo zone;
 	CTheZones::GetZoneInfoForTimeOfDay(&vecTargetPos, &zone);
 	pPlayer->m_nTrafficMultiplier = pPlayer->m_fRoadDensity * zone.carDensity;
-	if (NumRandomCars >= pPlayer->m_nTrafficMultiplier * CarDensityMultiplier * CIniFile::CarNumberMultiplier)
+	if (NumRandomCars >= pPlayer->m_nTrafficMultiplier * CarDensityMultiplier * CIniFile::CarNumberMultiplier * TRAFFIC_MULTIPLIER)
 		return;
 	if (NumFiretrucksOnDuty + NumAmbulancesOnDuty + NumParkedCars + NumMissionCars + NumLawEnforcerCars + NumRandomCars >= MaxNumberOfCarsInUse)
 		return;
@@ -791,12 +791,18 @@ CCarCtrl::ChooseCarModel(int32 vehclass)
 	++NumRequestsOfCarRating[vehclass];
 	if (NumOfLoadedCarsOfRating[vehclass] == 0)
 		return -1;
-	int32 rnd = CGeneral::GetRandomNumberInRange(0, CarFreqArrays[vehclass][NumOfLoadedCarsOfRating[vehclass] - 1]);
-	int32 index = 0;
-	while (rnd > CarFreqArrays[vehclass][index])
-		index++;
-	assert(LoadedCarsArray[vehclass][index]);
-	return LoadedCarsArray[vehclass][index];
+	// pick again if a car of that model is already out, for more variety on the streets
+	for (int attempt = 0; attempt < 5; attempt++) {
+		int32 rnd = CGeneral::GetRandomNumberInRange(0, CarFreqArrays[vehclass][NumOfLoadedCarsOfRating[vehclass] - 1]);
+		int32 index = 0;
+		while (rnd > CarFreqArrays[vehclass][index])
+			index++;
+		assert(LoadedCarsArray[vehclass][index]);
+		model = LoadedCarsArray[vehclass][index];
+		if (CModelInfo::GetModelInfo(model)->GetNumRefs() == 0)
+			break;
+	}
+	return model;
 }
 
 void

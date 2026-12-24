@@ -27,13 +27,13 @@ enum Config {
 	VEHICLEMODELSIZE = 110,
 	TWODFXSIZE = 1210,
 
-	MAXVEHICLESLOADED = 50, // 70 on mobile
+	MAXVEHICLESLOADED = 70, // was 50; different vehicle models kept in memory
 
 	NUMOBJECTINFO = 210,
 
 	// Pool sizes
 	NUMPTRNODES = 50000,
-	NUMENTRYINFOS = 3200,
+	NUMENTRYINFOS = 12800,	// was 3200; one per map sector each moving thing touches
 	NUMPEDS = 140,
 	NUMVEHICLES = 110,
 	NUMBUILDINGS = 7000,
@@ -58,7 +58,7 @@ enum Config {
 	// Link list lengths
 	NUMALPHALIST = 20,
 	NUMBOATALPHALIST = 20,
-	NUMALPHAENTITYLIST = 200,
+	NUMALPHAENTITYLIST = 1000,	// was 200, fading objects vanish when it is full (2.75x draw distance)
 	NUMALPHAUNTERWATERENTITYLIST = 30,
 	NUMCOLCACHELINKS = 50,
 	NUMREFERENCES = 800,
@@ -126,7 +126,7 @@ enum Config {
 	NUMROADBLOCKS = 300,
 	NUM_SCRIPT_ROADBLOCKS = 16,
 
-	NUMVISIBLEENTITIES = 2000,
+	NUMVISIBLEENTITIES = 16000,	// was 2000; draw distance is 2.75x, so about 2.75*2.75 as many entities
 	NUMINVISIBLEENTITIES = 150,
 
 	NUM_AUDIOENTITY_EVENTS = 4,
@@ -216,6 +216,9 @@ enum Config {
 // these are placed here to work with VANILLA_DEFINES for compatibility
 #define NO_CDCHECK // skip audio CD check
 #define DEFAULT_NATIVE_RESOLUTION // Set default video mode to your native resolution (fixes Windows 10 launch)
+
+#define PED_VEHICLE_GLUE 0 // 1 = peds stay put on moving vehicles, 0 = they can slide off
+#define PED_VEHICLE_GRIP 2.0f // used when sliding is on: 1 = original game, 2 = half as slippery
 
 #ifdef VANILLA_DEFINES
 #if !defined(_WIN32) || defined(__LP64__) || defined(_WIN64)

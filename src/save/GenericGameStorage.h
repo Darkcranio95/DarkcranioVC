@@ -39,6 +39,7 @@ extern wchar SlotSaveDate[SLOT_COUNT][70];
 extern int CheckSum;
 extern enum eLevelName m_LevelToLoad;
 extern int Slots[SLOT_COUNT];
+extern int NewestSaveSlot; // most recently written good save, -1 if there is none
 
 extern bool b_FoundRecentSavedGameWantToLoad;
 extern bool JustLoadedDontFadeInYet;

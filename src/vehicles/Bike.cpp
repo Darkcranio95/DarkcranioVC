@@ -223,6 +223,10 @@ CBike::ProcessControl(void)
 	bExtraSpeed = false;
 	bRestingOnPhysical = false;
 
+	// keep the angles small, large values lose precision and the wheels stutter
+	for(i = 0; i < 2; i++)
+		m_aWheelRotation[i] = fmodf(m_aWheelRotation[i], TWOPI);
+
 	if(CReplay::IsPlayingBack())
 		return;
 
@@ -2213,6 +2217,10 @@ CBike::VehicleDamage(void)
 		if(pDriver->IsPlayer() && CCullZones::CamStairsForPlayer() && CCullZones::FindZoneWithStairsAttributeForPlayer())
 			damage = 0.0f;
 
+		// Player needs a 1.5x harder hit to fall off (stock 75). Crash damage is unchanged.
+		bool bPlayerOnBike = pDriver->IsPlayer() || (pPassengers[0] && pPassengers[0]->IsPlayer());
+		float fallLimit = bPlayerOnBike ? 112.5f : 75.0f;
+
 		if(damage > 75.0f){
 			int dir = -10;
 			if(pDriver){
@@ -2220,9 +2228,9 @@ CBike::VehicleDamage(void)
 				if(pDriver->m_fHealth > 0.0f)
 					pDriver->InflictDamage(m_pDamageEntity, WEAPONTYPE_RAMMEDBYCAR, 0.05f*damage, PEDPIECE_TORSO, dir);
 #ifdef FIRING_AND_AIMING // make it possible to fall off the bike during driveby
-				if(pDriver && (pDriver->GetPedState() == PED_DRIVING || bDriverUsesDriveBy))
+				if(damage > fallLimit && pDriver && (pDriver->GetPedState() == PED_DRIVING || bDriverUsesDriveBy))
 #else
-				if(pDriver && pDriver->GetPedState() == PED_DRIVING)
+				if(damage > fallLimit && pDriver && pDriver->GetPedState() == PED_DRIVING)
 #endif
 					KnockOffRider(WEAPONTYPE_RAMMEDBYCAR, dir, pDriver, false);
 			}
@@ -2231,9 +2239,9 @@ CBike::VehicleDamage(void)
 				if(pPassengers[0]->m_fHealth > 0.0f)
 					pPassengers[0]->InflictDamage(m_pDamageEntity, WEAPONTYPE_RAMMEDBYCAR, 0.05f*damage, PEDPIECE_TORSO, dir);
 #ifdef FIRING_AND_AIMING // make it possible to fall off the bike during driveby
-				if(pPassengers[0] && (pPassengers[0]->GetPedState() == PED_DRIVING || bPassengerUsesDriveBy))
+				if(damage > fallLimit && pPassengers[0] && (pPassengers[0]->GetPedState() == PED_DRIVING || bPassengerUsesDriveBy))
 #else
-				if(pPassengers[0] && pPassengers[0]->GetPedState() == PED_DRIVING)
+				if(damage > fallLimit && pPassengers[0] && pPassengers[0]->GetPedState() == PED_DRIVING)
 #endif
 					KnockOffRider(WEAPONTYPE_RAMMEDBYCAR, dir, pPassengers[0], false);
 			}

@@ -6,6 +6,7 @@
 #include "ModelInfo.h"
 #include "Treadable.h"
 #include "Ped.h"
+#include "Pools.h" // rouz edit (ChatGPT)
 #include "Vehicle.h"
 #include "Boat.h"
 #include "Heli.h"
@@ -244,6 +245,108 @@ CRenderer::RenderFirstPersonVehicle(void)
 
 inline bool IsRoad(CEntity *e) { return e->IsBuilding() && ((CSimpleModelInfo*)CModelInfo::GetModelInfo(e->GetModelIndex()))->m_wetRoadReflection; }
 
+//+ rouz edit (ChatGPT)
+#define HIGH_ALTITUDE_STATIC_MAP_RENDER_Z 40.0f
+
+struct HighAltitudeStaticMapInstance
+{
+	CSimpleModelInfo *modelInfo;
+	CVector position;
+	int32 next;	// index+1 of the next instance in the same bucket
+};
+
+static bool gbUseHighAltitudeStaticMapDistance;
+static int32 gNumHighAltitudeStaticMapInstances;
+static HighAltitudeStaticMapInstance gaHighAltitudeStaticMapInstances[NUMVISIBLEENTITIES];
+static int32 gaHighAltitudeStaticMapBuckets[4096];	// index+1 of the first instance, 0 if empty
+
+// instances at (almost) the same place share a bucket or a neighbouring one
+static uint32
+HighAltitudeStaticMapBucket(CSimpleModelInfo *mi, int32 x, int32 y)
+{
+	return ((uint32)((uintptr)mi >> 4) ^ (uint32)x * 73856093u ^ (uint32)y * 19349663u) & (ARRAY_SIZE(gaHighAltitudeStaticMapBuckets)-1);
+}
+
+static bool
+ShouldScanFarStaticMapEntities(void)
+{
+	return TheCamera.GetPosition().z > HIGH_ALTITUDE_STATIC_MAP_RENDER_Z;
+}
+
+static bool
+IsLowStaticMapEntity(CEntity *e)
+{
+	if(!(e->IsBuilding() || e->IsObject() || e->IsDummy()) || e->bIsBIGBuilding)
+		return false;
+
+	CColModel *col = CModelInfo::GetColModel(e->GetModelIndex());
+	return col && e->GetPosition().z + col->boundingBox.max.z <= HIGH_ALTITUDE_STATIC_MAP_RENDER_Z;
+}
+
+static bool
+IsHighAltitudeStaticMapEntity(CEntity *e)
+{
+	if(!(e->IsBuilding() || e->IsObject() || e->IsDummy()) || e->bIsBIGBuilding)
+		return false;
+
+	CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(e->GetModelIndex());
+	if(mi->m_drawLast || mi->m_additive || mi->m_noZwrite || e->bDrawLast)
+		return false;
+
+	return e->IsObject() ? IsLowStaticMapEntity(e) : true;
+}
+
+static bool
+ShouldForceHighAltitudeStaticMapEntity(CEntity *e)
+{
+	return IsHighAltitudeStaticMapEntity(e);
+}
+
+static float
+GetHighAltitudeLodDistance(CEntity *e, CSimpleModelInfo *mi, float dist)
+{
+	if(gbUseHighAltitudeStaticMapDistance && ShouldForceHighAltitudeStaticMapEntity(e)){
+		float largestLodDist = mi->GetLargestLodDistance();
+		if(dist > largestLodDist)
+			return Max(0.0f, largestLodDist - 0.1f);
+	}
+	return dist;
+}
+
+static bool
+IsHighAltitudeStaticMapInstanceQueued(CSimpleModelInfo *mi, const CVector &position)
+{
+	int32 x = (int32)Floor(position.x/4.0f);
+	int32 y = (int32)Floor(position.y/4.0f);
+	for(int32 dx = -1; dx <= 1; dx++)
+		for(int32 dy = -1; dy <= 1; dy++)
+			for(int32 i = gaHighAltitudeStaticMapBuckets[HighAltitudeStaticMapBucket(mi, x+dx, y+dy)]; i != 0; i = gaHighAltitudeStaticMapInstances[i-1].next)
+				if(gaHighAltitudeStaticMapInstances[i-1].modelInfo == mi &&
+				   (gaHighAltitudeStaticMapInstances[i-1].position - position).MagnitudeSqr() < 1.0f)
+					return true;
+	return false;
+}
+
+static void
+MarkHighAltitudeStaticMapInstance(CEntity *e)
+{
+	if(!gbUseHighAltitudeStaticMapDistance || !ShouldForceHighAltitudeStaticMapEntity(e) ||
+	   gNumHighAltitudeStaticMapInstances >= NUMVISIBLEENTITIES)
+		return;
+
+	CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(e->GetModelIndex());
+	if(IsHighAltitudeStaticMapInstanceQueued(mi, e->GetPosition()))
+		return;
+
+	uint32 bucket = HighAltitudeStaticMapBucket(mi, (int32)Floor(e->GetPosition().x/4.0f), (int32)Floor(e->GetPosition().y/4.0f));
+	HighAltitudeStaticMapInstance *inst = &gaHighAltitudeStaticMapInstances[gNumHighAltitudeStaticMapInstances];
+	inst->modelInfo = mi;
+	inst->position = e->GetPosition();
+	inst->next = gaHighAltitudeStaticMapBuckets[bucket];
+	gaHighAltitudeStaticMapBuckets[bucket] = ++gNumHighAltitudeStaticMapInstances;
+}
+//- rouz edit (ChatGPT)
+
 void
 CRenderer::RenderRoads(void)
 {
@@ -427,7 +530,7 @@ CRenderer::RenderOneBuilding(CEntity *ent, float camdist)
 			fadefactor = 1.0f;
 		alpha = mi->m_alpha * fadefactor;
 
-		if(alpha == 255)
+		if(alpha == 255 || lodatm == nil) // rouz edit (ChatGPT)
 			WorldRender::AtomicFirstPass(atomic, pass);
 		else{
 			// not quite sure what this is about, do we have to do that?
@@ -758,7 +861,11 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 	if(ent->IsObject() && ent->bRenderDamaged)
 		mi->m_isDamaged = true;
 
-	RpAtomic *a = mi->GetAtomicFromDistance(dist);
+	//+ rouz edit (ChatGPT)
+	float lodDist = GetHighAltitudeLodDistance(ent, mi, dist);
+	RpAtomic *a = mi->GetAtomicFromDistance(lodDist);
+	//- rouz edit (ChatGPT)
+
 	if(a){
 		mi->m_isDamaged = false;
 		if(ent->m_rwObject == nil)
@@ -779,14 +886,19 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 		}
 
 		if(mi->m_alpha != 255){
-			CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist);
+			if(!CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist)){
+				ent->bDistanceFade = false;
+				return VIS_VISIBLE; // list full, draw it without fading
+			}
 			ent->bDistanceFade = true;
+			MarkHighAltitudeStaticMapInstance(ent); // rouz edit (ChatGPT)
 			return VIS_INVISIBLE;
 		}
 
 		if(mi->m_drawLast || ent->bDrawLast){
 			if(CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist)){
 				ent->bDistanceFade = false;
+				MarkHighAltitudeStaticMapInstance(ent); // rouz edit (ChatGPT)
 				return VIS_INVISIBLE;
 			}
 		}
@@ -798,18 +910,18 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 	if(mi->m_noFade){
 		mi->m_isDamaged = false;
 		// request model
-		if(dist - STREAM_DISTANCE < mi->GetLargestLodDistance() && request)
+		if(lodDist - STREAM_DISTANCE < mi->GetLargestLodDistance() && request) // rouz edit (ChatGPT)
 			return VIS_STREAMME;
 		return VIS_INVISIBLE;
 	}
 
 	// We might be fading
 
-	a = mi->GetAtomicFromDistance(dist - FADE_DISTANCE);
+	a = mi->GetAtomicFromDistance(lodDist - FADE_DISTANCE); // rouz edit (ChatGPT)
 	mi->m_isDamaged = false;
 	if(a == nil){
 		// request model
-		if(dist - FADE_DISTANCE - STREAM_DISTANCE < mi->GetLargestLodDistance() && request)
+		if(lodDist - FADE_DISTANCE - STREAM_DISTANCE < mi->GetLargestLodDistance() && request) // rouz edit (ChatGPT)
 			return VIS_STREAMME;
 		return VIS_INVISIBLE;
 	}
@@ -830,6 +942,8 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 	}else{
 		CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist);
 		ent->bDistanceFade = true;
+		// rouz edit (ChatGPT)
+		MarkHighAltitudeStaticMapInstance(ent);
 		return VIS_OFFSCREEN;	// Why this?
 	}
 }
@@ -868,6 +982,10 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 	float dist = (ms_vecCameraPosition-ent->GetPosition()).Magnitude();
 	CSimpleModelInfo *nonLOD = mi->GetRelatedModel();
 
+	// rouz edit (ChatGPT)
+	if(nonLOD && IsHighAltitudeStaticMapInstanceQueued(nonLOD, ent->GetPosition()))
+		return VIS_INVISIBLE;
+
 	// Find out whether to draw below near distance.
 	// This is only the case if there is a non-LOD which is either not
 	// loaded or not completely faded in yet.
@@ -905,7 +1023,10 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 		}
 
 		if(mi->m_alpha != 255){
-			CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist);
+			if(!CVisibilityPlugins::InsertEntityIntoSortedList(ent, dist)){
+				ent->bDistanceFade = false;
+				return VIS_VISIBLE; // list full, draw it without fading
+			}
 			ent->bDistanceFade = true;
 			return VIS_INVISIBLE;
 		}
@@ -928,7 +1049,8 @@ CRenderer::SetupBigBuildingVisibility(CEntity *ent)
 	a = mi->GetFirstAtomicFromDistance(dist - FADE_DISTANCE);
 	if(a == nil){
 		if(ent->bStreamBIGBuilding && dist-STREAM_DISTANCE < mi->GetLodDistance(0) && request){
-			return ent->GetIsOnScreen() ? VIS_STREAMME : VIS_INVISIBLE;
+			// request it even when off screen, or it's missing when the camera turns to it
+			return VIS_STREAMME;
 		}else{
 			ent->DeleteRwObject();
 			return VIS_INVISIBLE;
@@ -964,6 +1086,11 @@ CRenderer::ConstructRenderList(void)
 	ms_nNoOfInVisibleEntities = 0;
 }
 	ms_vecCameraPosition = TheCamera.GetPosition();
+	//+ rouz edit (ChatGPT)
+	gNumHighAltitudeStaticMapInstances = 0;
+	memset(gaHighAltitudeStaticMapBuckets, 0, sizeof(gaHighAltitudeStaticMapBuckets));
+	gbUseHighAltitudeStaticMapDistance = false;
+	//- rouz edit (ChatGPT)
 
 	// unused
 	pFullBlockedRanges = nil;
@@ -1004,6 +1131,20 @@ enum Corners
 	CORNER_PRIO_LEFT,
 	CORNER_PRIO_RIGHT,
 };
+
+// the sectors seen from above: the camera and two far corners of the view
+static void
+ScanSectorTriangle(CVector *vectors, int32 left, int32 right, void (*scanfunc)(CPtrList *))
+{
+	RwV2d poly[3];
+	poly[0].x = CWorld::GetSectorX(vectors[CORNER_CAM].x);
+	poly[0].y = CWorld::GetSectorY(vectors[CORNER_CAM].y);
+	poly[1].x = CWorld::GetSectorX(vectors[left].x);
+	poly[1].y = CWorld::GetSectorY(vectors[left].y);
+	poly[2].x = CWorld::GetSectorX(vectors[right].x);
+	poly[2].y = CWorld::GetSectorY(vectors[right].y);
+	CRenderer::ScanSectorPoly(poly, 3, scanfunc);
+}
 
 void
 CRenderer::ScanWorld(void)
@@ -1112,13 +1253,9 @@ CRenderer::ScanWorld(void)
 				ScanSectorPoly(poly, 3, ScanSectorList_Priority);
 
 				// below LOD
-				poly[0].x = CWorld::GetSectorX(vectors[CORNER_CAM].x);
-				poly[0].y = CWorld::GetSectorY(vectors[CORNER_CAM].y);
-				poly[1].x = CWorld::GetSectorX(vectors[CORNER_LOD_LEFT].x);
-				poly[1].y = CWorld::GetSectorY(vectors[CORNER_LOD_LEFT].y);
-				poly[2].x = CWorld::GetSectorX(vectors[CORNER_LOD_RIGHT].x);
-				poly[2].y = CWorld::GetSectorY(vectors[CORNER_LOD_RIGHT].y);
-				ScanSectorPoly(poly, 3, ScanSectorList);
+				ScanSectorTriangle(vectors, CORNER_LOD_LEFT, CORNER_LOD_RIGHT, ScanSectorList);
+				if(ShouldScanFarStaticMapEntities())
+					ScanSectorTriangle(vectors, CORNER_FAR_TOPLEFT, CORNER_FAR_TOPRIGHT, ScanSectorList_FarStaticMapEntities);
 			}else{
 				poly[0].x = CWorld::GetSectorX(vectors[CORNER_CAM].x);
 				poly[0].y = CWorld::GetSectorY(vectors[CORNER_CAM].y);
@@ -1144,6 +1281,7 @@ CRenderer::ScanWorld(void)
 			ScanBigBuildingList(CWorld::GetBigBuildingList(LEVEL_GENERIC));
 		}
 	}
+	ScanFarAwayVehicles(); // rouz edit (ChatGPT)
 }
 
 void
@@ -1218,14 +1356,14 @@ CRenderer::RequestObjectsInFrustum(void)
 			for(int y = y1; y <= y2; y++)
 				ScanSectorList_RequestModels(CWorld::GetSector(x1, y)->m_lists);
 	}else{
-		poly[0].x = CWorld::GetSectorX(vectors[CORNER_CAM].x);
-		poly[0].y = CWorld::GetSectorY(vectors[CORNER_CAM].y);
-		poly[1].x = CWorld::GetSectorX(vectors[CORNER_LOD_LEFT].x);
-		poly[1].y = CWorld::GetSectorY(vectors[CORNER_LOD_LEFT].y);
-		poly[2].x = CWorld::GetSectorX(vectors[CORNER_LOD_RIGHT].x);
-		poly[2].y = CWorld::GetSectorY(vectors[CORNER_LOD_RIGHT].y);
-		ScanSectorPoly(poly, 3, ScanSectorList_RequestModels);
+		if(f > LOD_DISTANCE){
+			ScanSectorTriangle(vectors, CORNER_LOD_LEFT, CORNER_LOD_RIGHT, ScanSectorList_RequestModels);
+			if(ShouldScanFarStaticMapEntities())
+				ScanSectorTriangle(vectors, CORNER_FAR_TOPLEFT, CORNER_FAR_TOPRIGHT, ScanSectorList_RequestFarStaticMapEntityModels);
+		}else
+			ScanSectorTriangle(vectors, CORNER_FAR_TOPLEFT, CORNER_FAR_TOPRIGHT, ScanSectorList_RequestModels);
 	}
+	ScanFarAwayVehicleModels(); // rouz edit (ChatGPT)
 }
 
 bool
@@ -1443,13 +1581,23 @@ CRenderer::InsertEntityIntoList(CEntity *ent)
 
 #ifdef NEW_RENDERER
 	// TODO: there are more flags being checked here
-	if(gbNewRenderer && (ent->IsVehicle() || ent->IsPed()))
+	//+ rouz edit (ChatGPT)
+	if(gbNewRenderer && (ent->IsVehicle() || ent->IsPed())){
+		if(ms_nNoOfVisibleVehicles >= NUMVISIBLEENTITIES)
+			return;
 		ms_aVisibleVehiclePtrs[ms_nNoOfVisibleVehicles++] = ent;
-	else if(gbNewRenderer && ent->IsBuilding())
+	}else if(gbNewRenderer && ent->IsBuilding()){
+		if(ms_nNoOfVisibleBuildings >= NUMVISIBLEENTITIES)
+			return;
 		ms_aVisibleBuildingPtrs[ms_nNoOfVisibleBuildings++] = ent;
-	else
+	}else
 #endif
+	{
+		if(ms_nNoOfVisibleEntities >= NUMVISIBLEENTITIES)
+			return;
 		ms_aVisibleEntityPtrs[ms_nNoOfVisibleEntities++] = ent;
+	}
+	//- rouz edit (ChatGPT)
 }
 
 void
@@ -1479,6 +1627,40 @@ CRenderer::ScanBigBuildingList(CPtrList &list)
 		}
 	}
 }
+
+//+ rouz edit (ChatGPT)
+void
+CRenderer::ScanFarAwayVehicles(void)
+{
+	CVehiclePool *vehiclePool = CPools::GetVehiclePool();
+	CEntity *ent;
+	int vis;
+
+	if(vehiclePool == nil)
+		return;
+
+	for(int i = 0; i < vehiclePool->GetSize(); i++){
+		ent = vehiclePool->GetSlot(i);
+		if(ent == nil ||
+		   !ent->bDrawFarAway ||
+		   ent->m_scanCode == CWorld::GetCurrentScanCode())
+			continue;
+
+		ent->m_scanCode = CWorld::GetCurrentScanCode();
+		vis = SetupBigBuildingVisibility(ent);
+		switch(vis){
+		case VIS_VISIBLE:
+			InsertEntityIntoList(ent);
+			ent->bOffscreen = false;
+			break;
+		case VIS_STREAMME:
+			if(!CStreaming::ms_disableStreaming)
+				CStreaming::RequestModel(ent->GetModelIndex(), 0);
+			break;
+		}
+	}
+}
+//- rouz edit (ChatGPT)
 
 void
 CRenderer::ScanSectorList(CPtrList *lists)
@@ -1572,6 +1754,66 @@ CRenderer::ScanSectorList_Priority(CPtrList *lists)
 	}
 }
 
+//+ rouz edit (ChatGPT)
+void
+CRenderer::ScanSectorList_FarStaticMapEntities(CPtrList *lists)
+{
+	CPtrNode *node;
+	CPtrList *list;
+	CEntity *ent;
+	int i;
+	static int32 listIDs[] = {
+		ENTITYLIST_BUILDINGS,
+		ENTITYLIST_BUILDINGS_OVERLAP,
+		ENTITYLIST_OBJECTS,
+		ENTITYLIST_OBJECTS_OVERLAP,
+		ENTITYLIST_DUMMIES,
+		ENTITYLIST_DUMMIES_OVERLAP,
+	};
+	float dx, dy;
+
+	for(i = 0; i < ARRAY_SIZE(listIDs); i++){
+		list = &lists[listIDs[i]];
+		for(node = list->first; node; node = node->next){
+			ent = (CEntity*)node->item;
+			if(ent->m_scanCode == CWorld::GetCurrentScanCode())
+				continue;	// already seen
+			if(!ShouldForceHighAltitudeStaticMapEntity(ent))
+				continue;
+			ent->m_scanCode = CWorld::GetCurrentScanCode();
+			ent->bOffscreen = false;
+
+			gbUseHighAltitudeStaticMapDistance = true;
+			switch(SetupEntityVisibility(ent)){
+			case VIS_VISIBLE:
+				MarkHighAltitudeStaticMapInstance(ent);
+				InsertEntityIntoList(ent);
+				break;
+			case VIS_INVISIBLE:
+				if(!IsGlass(ent->GetModelIndex()))
+					break;
+				// fall through
+			case VIS_OFFSCREEN:
+				ent->bOffscreen = true;
+				dx = ms_vecCameraPosition.x - ent->GetPosition().x;
+				dy = ms_vecCameraPosition.y - ent->GetPosition().y;
+				if(dx > -30.0f && dx < 30.0f &&
+				   dy > -30.0f && dy < 30.0f &&
+				   ms_nNoOfInVisibleEntities < NUMINVISIBLEENTITIES - 1)
+					ms_aInVisibleEntityPtrs[ms_nNoOfInVisibleEntities++] = ent;
+				break;
+			case VIS_STREAMME:
+				if(!CStreaming::ms_disableStreaming)
+					if(!m_loadingPriority || CStreaming::ms_numModelsRequested < 10)
+						CStreaming::RequestModel(ent->GetModelIndex(), 0);
+				break;
+			}
+			gbUseHighAltitudeStaticMapDistance = false;
+		}
+	}
+}
+//- rouz edit (ChatGPT)
+
 #ifdef GTA_TRAIN
 void
 CRenderer::ScanSectorList_Subway(CPtrList *lists)
@@ -1630,6 +1872,66 @@ CRenderer::ScanSectorList_RequestModels(CPtrList *lists)
 	}
 }
 
+//+ rouz edit (ChatGPT)
+void
+CRenderer::ScanFarAwayVehicleModels(void)
+{
+	CVehiclePool *vehiclePool = CPools::GetVehiclePool();
+	CEntity *ent;
+
+	if(vehiclePool == nil)
+		return;
+
+	for(int i = 0; i < vehiclePool->GetSize(); i++){
+		ent = vehiclePool->GetSlot(i);
+		if(ent == nil ||
+		   !ent->bDrawFarAway ||
+		   ent->m_scanCode == CWorld::GetCurrentScanCode())
+			continue;
+
+		ent->m_scanCode = CWorld::GetCurrentScanCode();
+		if(ShouldModelBeStreamed(ent, ms_vecCameraPosition))
+			CStreaming::RequestModel(ent->GetModelIndex(), 0);
+	}
+}
+//- rouz edit (ChatGPT)
+
+//+ rouz edit (ChatGPT)
+void
+CRenderer::ScanSectorList_RequestFarStaticMapEntityModels(CPtrList *lists)
+{
+	CPtrNode *node;
+	CPtrList *list;
+	CEntity *ent;
+	int i;
+	static int32 listIDs[] = {
+		ENTITYLIST_BUILDINGS,
+		ENTITYLIST_BUILDINGS_OVERLAP,
+		ENTITYLIST_OBJECTS,
+		ENTITYLIST_OBJECTS_OVERLAP,
+		ENTITYLIST_DUMMIES,
+		ENTITYLIST_DUMMIES_OVERLAP,
+	};
+
+	for(i = 0; i < ARRAY_SIZE(listIDs); i++){
+		list = &lists[listIDs[i]];
+		for(node = list->first; node; node = node->next){
+			ent = (CEntity*)node->item;
+			if(ent->m_scanCode == CWorld::GetCurrentScanCode())
+				continue;	// already seen
+			if(!ShouldForceHighAltitudeStaticMapEntity(ent))
+				continue;
+			ent->m_scanCode = CWorld::GetCurrentScanCode();
+
+			gbUseHighAltitudeStaticMapDistance = true;
+			if(ShouldModelBeStreamed(ent, ms_vecCameraPosition))
+				CStreaming::RequestModel(ent->GetModelIndex(), 0);
+			gbUseHighAltitudeStaticMapDistance = false;
+		}
+	}
+}
+//- rouz edit (ChatGPT)
+
 // Put big buildings in front
 // This seems pointless because the sector lists shouldn't have big buildings in the first place
 void
@@ -1668,6 +1970,11 @@ CRenderer::ShouldModelBeStreamed(CEntity *ent, const CVector &campos)
 		if(!CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff()))
 			return false;
 	float dist = (ent->GetPosition() - campos).Magnitude();
+
+	// rouz edit (ChatGPT)
+	if(gbUseHighAltitudeStaticMapDistance && ShouldForceHighAltitudeStaticMapEntity(ent))
+		return true;
+
 	if(mi->m_noFade)
 		return dist - STREAM_DISTANCE < mi->GetLargestLodDistance();
 	else

@@ -5312,6 +5312,21 @@ Controller-Setup
 [FEO_AUD]
 Audio-Setup
 
+[FEO_EXT]
+Extras
+
+[FEM_SWM]
+Schwimmen
+
+[FEM_CLB]
+Klettern
+
+[FEM_DRP]
+BILDSCHIRMTROPFEN
+
+[FEL_HUN]
+UNGARISCH
+
 [FEO_DIS]
 Anzeigen-Setup
 
@@ -5389,6 +5404,9 @@ Missionsinfos
 
 [FEP_OPT]
 Optionen
+
+[FEM_CNT]
+Fortsetzen
 
 [FEP_QUI]
 Spiel beenden

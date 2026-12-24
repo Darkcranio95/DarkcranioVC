@@ -37,6 +37,7 @@ public:
 
 	static bool ms_enabled;
 	static bool ms_movingEnabled;
+	static bool ms_bUserEnabled;	// menu option; the two above change with the camera
 
 	static ScreenDrop ms_drops[MAXDROPS];
 	static int ms_numDrops;

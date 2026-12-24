@@ -267,6 +267,9 @@ CVehicle::GetHeightAboveRoad(void)
 	return -1.0f * GetColModel()->boundingBox.min.z;
 }
 
+// how much higher than in the original game the player can fly
+#define FLIGHT_CEILING_SCALE 1.5f
+
 void
 CVehicle::FlyingControl(eFlightModel flightModel)
 {
@@ -305,7 +308,7 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		impulse = (upImpulse*3.5f + 0.5f)*0.05f *
 			magic*m_fMass*CTimer::GetTimeStep();
 		if(GRAVITY*m_fMass*CTimer::GetTimeStep() < impulse &&
-		   GetPosition().z > 100.0f)
+		   GetPosition().z > 100.0f * FLIGHT_CEILING_SCALE)
 			impulse = 0.9f*GRAVITY*m_fMass*CTimer::GetTimeStep();
 		CVector com = Multiply3x3(GetMatrix(), m_vecCentreOfMass);
 		ApplyMoveForce(impulse*GetUp());
@@ -422,12 +425,12 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		float fLiftAccel = (pFlyingHandling->fFormLift - pFlyingHandling->fAttackLift * fLift) * SQR(fForwSpeed);
 		float fLiftImpulse = fLiftAccel * m_fMass * CTimer::GetTimeStep();
 		if (GRAVITY * CTimer::GetTimeStep() * m_fMass < fLiftImpulse) {
-			if (flightModel == FLIGHT_MODEL_RCPLANE && GetPosition().z > 50.0f)
+			if (flightModel == FLIGHT_MODEL_RCPLANE && GetPosition().z > 50.0f * FLIGHT_CEILING_SCALE)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f*GRAVITY * m_fMass;
-			else if (flightModel == FLIGHT_MODEL_SEAPLANE && GetPosition().z > 80.0f)
+			else if (flightModel == FLIGHT_MODEL_SEAPLANE && GetPosition().z > 80.0f * FLIGHT_CEILING_SCALE)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f*GRAVITY * m_fMass;
 #ifdef BETTER_ALLCARSAREDODO_CHEAT
-			else if(bAllDodosCheat && GetPosition().z > 170.0f)
+			else if(bAllDodosCheat && GetPosition().z > 170.0f * FLIGHT_CEILING_SCALE)
 				fLiftImpulse = CTimer::GetTimeStep() * 0.9f * GRAVITY * m_fMass;
 #endif
 		}
@@ -482,10 +485,12 @@ CVehicle::FlyingControl(eFlightModel flightModel)
 		}else
 			fThrust = flyingHandling->fThrust * fThrust + 0.95f;
 		fThrust -= flyingHandling->fThrustFallOff * fUpSpeed;
-		if(flightModel == FLIGHT_MODEL_RCHELI && GetPosition().z > 40.0f)
-			fThrust *= 10.0f/(GetPosition().z - 30.0f);
-		else if(GetPosition().z > 80.0f)
-			fThrust *= 10.0f/(GetPosition().z - 70.0f);
+		// thrust fades above the ceiling; the height is scaled down so the fade starts and runs higher up
+		float fHeight = GetPosition().z / FLIGHT_CEILING_SCALE;
+		if(flightModel == FLIGHT_MODEL_RCHELI && fHeight > 40.0f)
+			fThrust *= 10.0f/(fHeight - 30.0f);
+		else if(fHeight > 80.0f)
+			fThrust *= 10.0f/(fHeight - 70.0f);
 		ApplyMoveForce(GRAVITY * GetUp() * fThrust * m_fMass * CTimer::GetTimeStep());
 
 		if (GetUp().z > 0.0f){

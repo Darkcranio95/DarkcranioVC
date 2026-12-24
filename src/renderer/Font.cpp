@@ -318,8 +318,30 @@ GetSizeFileName(uint8 set)
 	case FONT_LANGSET_POLISH:    return "FONTS_P.INI";
 	case FONT_LANGSET_JAPANESE:  return "FONTS_J.INI";
 	case FONT_LANGSET_UKRAINIAN: return "FONTS_UKR.INI";
+	case FONT_LANGSET_HUNGARIAN: return "FONTS_HUN.INI";
 	default:                     return "FONTS.INI";
 	}
+}
+
+// Hungarian uses the Latin atlas with double acute o/u drawn in the unused
+// circumflex cells. Without fonts_hun.txd the stock atlas still reads fine.
+static void
+LoadHungarianFontTxd(int slot)
+{
+	const char *path = "MODELS/FONTS_HUN.TXD";
+#ifdef MODLOADER
+	path = ModLoader_RegisterAndGetTexDiction_Unsafe(path);
+#endif
+	if (int file = CFileMgr::OpenFile(path)) {
+		CFileMgr::CloseFile(file);
+		CTxdStore::LoadTxd(slot, path);
+		return;
+	}
+#ifdef MODLOADER
+	ModLoader_FontsTxd(slot, "MODELS/FONTS.TXD");
+#else
+	CTxdStore::LoadTxd(slot, "MODELS/FONTS.TXD");
+#endif
 }
 
 bool
@@ -327,6 +349,10 @@ CFont::LoadSizes(uint8 set, const char *file)
 {
     if (set >= LANGSET_MAX)
         return false;
+
+    // Start from the Latin widths, FONTS_HUN.INI overrides them
+    if (set == FONT_LANGSET_HUNGARIAN)
+        memcpy(Size[set], Size[FONT_LANGSET_EFIGS], sizeof(Size[set]));
 
     CFileMgr::SetDir("TEXT");
     int fd = CFileMgr::OpenFile(file, "r");
@@ -484,6 +510,9 @@ CFont::Initialise(void)
 		CTxdStore::LoadTxd(slot, "MODELS/FONTS_UKR.TXD");
 #endif
 		break;
+	case FONT_LANGSET_HUNGARIAN:
+		LoadHungarianFontTxd(slot);
+		break;
 	}
 #else
 #ifdef MODLOADER
@@ -629,6 +658,9 @@ CFont::ReloadFonts(uint8 set)
 #else
 			CTxdStore::LoadTxd(Slot, "MODELS/FONTS_UKR.TXD");
 #endif
+			break;
+		case FONT_LANGSET_HUNGARIAN:
+			LoadHungarianFontTxd(Slot);
 			break;
 		}
 		CTxdStore::SetCurrentTxd(Slot);

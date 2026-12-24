@@ -245,6 +245,9 @@ enum eMenuScreen
 #ifdef MISSION_REPLAY
 	MENUPAGE_MISSION_RETRY,
 #endif
+#if defined CUSTOM_FRONTEND_OPTIONS && defined FEATURES_INI
+	MENUPAGE_EXTRAS,
+#endif
 
 	MENUPAGE_OUTRO, // Originally 34, but CFO needs last screen to be empty to count number of menu pages
 #ifdef IMPROVED_MENU_AND_INPUT
@@ -855,6 +858,7 @@ CONTROLLER_DUALSENSE,
 		LANGUAGE_RUSSIAN,
 		LANGUAGE_JAPANESE,
 		LANGUAGE_UKRAINIAN,
+		LANGUAGE_HUNGARIAN,
 #endif
 	};
 	bool GetIsMenuActive() {return !!m_bMenuActive;}
@@ -915,6 +919,10 @@ CONTROLLER_DUALSENSE,
 	int DisplaySlider(float, float, float, float, float, float, float);
 	void DoSettingsBeforeStartingAGame();
 	void DrawStandardMenus(bool);
+	// main menu drawn over txd\main.txd
+	bool IsArtMainMenu(int screen) const;
+	void DrawArtMainMenu();
+	void ProcessArtMainMenuInput();
 #if defined(MODLOADER) || defined(REVC_LEGACY_ASI)
 	bool IsModMenuScreen() const;
 	bool ProcessModMenuInput();

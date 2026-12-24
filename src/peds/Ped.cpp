@@ -138,6 +138,10 @@ CPed::CPed(uint32 pedType) : m_pedIK(this)
 	m_walkAroundType = 0;
 	m_pCurrentPhysSurface = nil;
 	m_vecOffsetFromPhysSurface = CVector(0.0f, 0.0f, 0.0f);
+	//+ rouz edit (ChatGPT)
+	// Initialise the surface-local carry anchor.
+	surf_rel_origin = CVector(0.0f, 0.0f, 0.0f);
+	//- rouz edit (ChatGPT)
 	m_pSeekTarget = nil;
 	m_vecSeekPos = CVector(0.0f, 0.0f, 0.0f);
 	m_wepSkills = 0;
@@ -1714,11 +1718,71 @@ CPed::UpdatePosition(void)
 			float slideMult = -m_pCurrentPhysSurface->m_vecTurnSpeed.MagnitudeSqr();
 			velocityOfSurface = slideMult * offsetToSurface * CTimer::GetTimeStep() + (surfaceTurnVelocity + surfaceMoveVelocity);
 			m_vecMoveSpeed.z = slideMult * offsetToSurface.z * CTimer::GetTimeStep() + (surfaceTurnVelocity.z + surfaceMoveVelocity.z);
-		} else {
-			velocityOfSurface = m_pCurrentPhysSurface->GetSpeed(m_vecOffsetFromPhysSurface);
 		}
-		// Reminder: m_moved is displacement from walking/running.
+		// or any other surface
+		else
+		{
+			//+ rouz edit (ChatGPT)
+			// Advance the carried foot contact along the vehicle surface before storing its local anchor
+			if (PED_VEHICLE_GLUE && m_pCurrentPhysSurface->IsVehicle()) {
+				const CMatrix &surfaceMatrix = m_pCurrentPhysSurface->GetMatrix();
+				CVector surfacePoint = surfaceMatrix * surf_rel_origin;
+				CVector walkStep = CVector(m_moved.x, m_moved.y, 0.0f) * CTimer::GetTimeStep();
+
+				// Resolve walking height near the feet using the same reach as standing ground collision
+				if (!walkStep.IsZero() && !((CVehicle*)m_pCurrentPhysSurface)->IsBoat()) {
+					CVector nextPoint = surfacePoint + walkStep;
+					CColLine groundLine(nextPoint + CVector(0.0f, 0.0f, FEET_OFFSET - 0.25f),
+						nextPoint - CVector(0.0f, 0.0f, 0.15f * CTimer::GetTimeStep()));
+					CColPoint groundPoint;
+					float minDist = 1.0f;
+
+					// Lift or lower the walking step only onto a nearby upward-facing surface
+					if (CCollision::ProcessVerticalLine(groundLine, surfaceMatrix, *m_pCurrentPhysSurface->GetColModel(),
+						groundPoint, minDist, false, false, nil) && groundPoint.normal.z > 0.35f)
+						walkStep.z = groundPoint.point.z - surfacePoint.z;
+				}
+
+				// Preserve stationary anchors and retain the resolved height through every vehicle resync
+				if (!walkStep.IsZero())
+					surf_rel_origin += Multiply3x3(walkStep, surfaceMatrix);
+				surfacePoint = surfaceMatrix * surf_rel_origin;
+				m_vecOffsetFromPhysSurface = surfacePoint - m_pCurrentPhysSurface->GetPosition();
+
+				CVector carriedPos = surfacePoint;
+				carriedPos.z += FEET_OFFSET;
+				SetPosition(carriedPos);
+				GetMatrix().UpdateRW();
+			}
+			//- rouz edit (ChatGPT)
+
+			//debug("m_vecOffsetFromPhysSurface %.3f  %.3f  %.3f\n", m_vecOffsetFromPhysSurface.x, m_vecOffsetFromPhysSurface.y, m_vecOffsetFromPhysSurface.z);
+			//debug("m_pCurrentPhysSurface->GetRight() %.3f  %.3f  %.3f\n", m_pCurrentPhysSurface->GetRight().x, m_pCurrentPhysSurface->GetRight().y, m_pCurrentPhysSurface->GetRight().z);
+			//+ rouz edit (ChatGPT)
+			// Match the ped's vertical speed to the carried vehicle contact point.
+			CVector surfaceVelocity = m_pCurrentPhysSurface->GetSpeed(m_vecOffsetFromPhysSurface);
+			velocityOfSurface = surfaceVelocity;
+			if (PED_VEHICLE_GLUE && m_pCurrentPhysSurface->IsVehicle())
+				m_vecMoveSpeed.z = surfaceVelocity.z;
+			//- rouz edit (ChatGPT)
+
+			//+ rouz edit (ChatGPT)
+			// Preserve the local carry anchor while vehicle glue is active.
+			if (!PED_VEHICLE_GLUE || !m_pCurrentPhysSurface->IsVehicle()) {
+				CVector surf_rot = m_pCurrentPhysSurface->GetRight();
+				surf_rot.x = -surf_rot.x;
+				surf_rot.z = -surf_rot.z;
+				//if (m_moved.x!=0.f && m_moved.y!=0.f)
+					surf_rel_origin = CrossProduct(m_vecOffsetFromPhysSurface, surf_rot);
+				//debug("surf_rel_origin %.3f  %.3f  %.3f\n", surf_rel_origin.x, surf_rel_origin.y, surf_rel_origin.z);
+			}
+			//- rouz edit (ChatGPT)
+		}
+
+		//+ rouz edit (ChatGPT)
+		// Keep vehicle velocity in the ped's physical speed while the local anchor handles relative placement.
 		velocityChange = m_moved + velocityOfSurface - m_vecMoveSpeed;
+		//- rouz edit (ChatGPT)
 		m_fRotationCur += m_pCurrentPhysSurface->m_vecTurnSpeed.z * CTimer::GetTimeStep();
 		m_fRotationDest += m_pCurrentPhysSurface->m_vecTurnSpeed.z * CTimer::GetTimeStep();
 	} else if (m_nSurfaceTouched == SURFACE_STEEP_CLIFF && (m_vecDamageNormal.x != 0.0f || m_vecDamageNormal.y != 0.0f)) {
@@ -1747,8 +1811,13 @@ CPed::UpdatePosition(void)
 			changeMult = 0.002f * CTimer::GetTimeStep();
 		} else if (!(m_pCurrentPhysSurface->IsVehicle() && ((CVehicle*)m_pCurrentPhysSurface)->IsBoat())) {
 			changeMult = 0.01f * CTimer::GetTimeStep();
+			// how quickly a ped can keep up with a vehicle under its feet before it slips
+			if (m_pCurrentPhysSurface->IsVehicle())
+				changeMult *= PED_VEHICLE_GRIP;
 		}
 
+		// a carried ped has to follow the vehicle exactly, so no limit there
+		if (!(PED_VEHICLE_GLUE && m_pCurrentPhysSurface->IsVehicle()))
 		if (speedChange > changeMult) {
 			velocityChange = velocityChange * (changeMult / speedChange);
 		}
@@ -1798,7 +1867,7 @@ CPed::ProcessBuoyancy(void)
 	CRGBA color;
 
 #ifdef CUSTOM_SWIMMING
-	if (bInVehicle && bIsSwimming || bIsSwimming && DyingOrDead() || (m_nPedState == PED_SWIM && !bTouchingWater) && bEnableSwimming) {
+	if (bInVehicle && bIsSwimming || bIsSwimming && DyingOrDead() || (m_nPedState == PED_SWIM && !bTouchingWater) && bEnableSwimming || bIsSwimming && !bEnableSwimming) {
 		RestorePreviousState();
 		bIsSwimming = false;
 		bAffectedByGravity = true;
@@ -2058,6 +2127,11 @@ CPed::ProcessControl(void)
 {
 	CColPoint foundCol;
 	CEntity *foundEnt = nil;
+
+	//+ rouz edit (ChatGPT)
+	// Remember the carried surface before this control pass can refresh standing contact.
+	CPhysical *previousPhysSurface = m_pCurrentPhysSurface;
+	//- rouz edit (ChatGPT)
 
 	if (CTimer::GetFrameCounter() + m_randomSeed % 32 == 0)
 		PruneReferences();
@@ -2511,6 +2585,16 @@ CPed::ProcessControl(void)
 
 					if (collidingVeh == m_pMyVehicle)
 						bCollidedWithMyVehicle = true;
+
+					//+ rouz edit (ChatGPT)
+					// Ignore bogus damage impulses from the vehicle carrying or just beneath this ped.
+					if (collidingVeh == m_pCurrentPhysSurface || (PED_VEHICLE_GLUE && collidingVeh == m_pCurSurface) || (bWasStanding && collidingVeh == previousPhysSurface)) {
+						m_fDamageImpulse = 0.0f;
+						m_pDamageEntity = nil;
+						bHitSomethingLastFrame = false;
+						break;
+					}
+					//- rouz edit (ChatGPT)
 
 					float oldHealth = m_fHealth;
 					bool playerSufferSound = false;
@@ -3320,6 +3404,11 @@ CPed::ProcessEntityCollision(CEntity *collidingEnt, CColPoint *collidingPoints)
 	CColPoint intersectionPoint;
 	CColLine ourLine;
 
+	//+ rouz edit (ChatGPT)
+	// Keep the previous surface so same-vehicle contact can preserve its local anchor.
+	CPhysical *previousPhysSurface = m_pCurrentPhysSurface;
+	//- rouz edit (ChatGPT)
+
 	CColModel *ourCol = CModelInfo::GetColModel(GetModelIndex());
 	CColModel *hisCol = CModelInfo::GetColModel(collidingEnt->GetModelIndex());
 
@@ -3415,6 +3504,15 @@ CPed::ProcessEntityCollision(CEntity *collidingEnt, CColPoint *collidingPoints)
 								m_pCurrentPhysSurface = (CPhysical*)collidingEnt;
 								collidingEnt->RegisterReference((CEntity**)&m_pCurrentPhysSurface);
 								m_vecOffsetFromPhysSurface = intersectionPoint.point - collidingEnt->GetPosition();
+								//+ rouz edit (ChatGPT)
+								// Initialise the local carry anchor when stepping onto a new physical surface.
+								bool sameCarrySurface = previousPhysSurface == m_pCurrentPhysSurface || m_pCurSurface == collidingEnt;
+								if (!sameCarrySurface || !bWasStanding) {
+									CMatrix surfaceInv;
+									Invert(m_pCurrentPhysSurface->GetMatrix(), surfaceInv);
+									surf_rel_origin = surfaceInv * intersectionPoint.point;
+								}
+								//- rouz edit (ChatGPT)
 								m_pCurSurface = collidingEnt;
 								collidingEnt->RegisterReference((CEntity**)&m_pCurSurface);
 								m_collPoly.valid = false;
@@ -3439,23 +3537,31 @@ CPed::ProcessEntityCollision(CEntity *collidingEnt, CColPoint *collidingPoints)
 
 						float upperSpeedLimit = 0.33f;
 						float lowerSpeedLimit = -0.25f;
-						float speed = m_vecMoveSpeed.Magnitude2D();
+						//+ rouz edit (ChatGPT)
+						// Measure landing impact relative to the vehicle at the actual foot contact
+						CVector landingVelocity = m_vecMoveSpeed;
+						if (PED_VEHICLE_GLUE && collidingEnt->IsVehicle() && !collidedWithBoat)
+							landingVelocity -= ((CPhysical*)collidingEnt)->GetSpeed(intersectionPoint.point - collidingEnt->GetPosition());
+						float speed = landingVelocity.Magnitude2D();
+						//- rouz edit (ChatGPT)
 						if (m_nPedState == PED_IDLE) {
 							upperSpeedLimit *= 2.0f;
 							lowerSpeedLimit *= 1.5f;
 						}
 						CAnimBlendAssociation *fallAnim = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_FALL);
-						if (!bWasStanding && ((speed > upperSpeedLimit && !bPushedAlongByCar) || (m_vecMoveSpeed.z < lowerSpeedLimit))
+						//+ rouz edit (ChatGPT)
+						// Use relative impact speed for both landing damage paths and the hit direction
+						if (!bWasStanding && ((speed > upperSpeedLimit && !bPushedAlongByCar) || (landingVelocity.z < lowerSpeedLimit))
 							&& m_pCollidingEntity != collidingEnt) {
 
 							float damage = 100.0f * Max(speed - 0.25f, 0.0f);
 							float damage2 = damage;
-							if (m_vecMoveSpeed.z < -0.25f)
-								damage += (-0.25f - m_vecMoveSpeed.z) * 150.0f;
+							if (landingVelocity.z < -0.25f)
+								damage += (-0.25f - landingVelocity.z) * 150.0f;
 
 							uint8 dir = 2; // from backward
-							if (m_vecMoveSpeed.x > 0.01f || m_vecMoveSpeed.x < -0.01f || m_vecMoveSpeed.y > 0.01f || m_vecMoveSpeed.y < -0.01f) {
-								CVector2D offset = -m_vecMoveSpeed;
+							if (Abs(landingVelocity.x) > 0.01f || Abs(landingVelocity.y) > 0.01f) {
+								CVector2D offset = -landingVelocity;
 								dir = GetLocalDirection(offset);
 							}
 							if (CSurfaceTable::IsSoftLanding(intersectionPoint.surfaceB))
@@ -3465,11 +3571,23 @@ CPed::ProcessEntityCollision(CEntity *collidingEnt, CColPoint *collidingPoints)
 							if (IsPlayer() && damage2 > 5.0f)
 								Say(SOUND_PED_LAND);
 
-						} else if (!bWasStanding && fallAnim && -0.016f * CTimer::GetTimeStep() > m_vecMoveSpeed.z) {
+						} else if (!bWasStanding && fallAnim && -0.016f * CTimer::GetTimeStep() > landingVelocity.z) {
 							InflictDamage(collidingEnt, WEAPONTYPE_FALL, 15.0f, PEDPIECE_TORSO, 2);
 						}
+						//- rouz edit (ChatGPT)
 						m_vecMoveSpeed.z = 0.0f;
 						bIsStanding = true;
+						//+ rouz edit (ChatGPT)
+						// Keep the resolved support height and vertical carrier motion for subsequent collision passes
+						if (PED_VEHICLE_GLUE && m_pCurrentPhysSurface == collidingEnt
+							&& collidingEnt->IsVehicle() && !collidedWithBoat) {
+							CVector footPoint = GetPosition() - CVector(0.0f, 0.0f, FEET_OFFSET);
+							CVector anchorPoint = collidingEnt->GetMatrix() * surf_rel_origin;
+							surf_rel_origin += Multiply3x3(CVector(0.0f, 0.0f, footPoint.z - anchorPoint.z), collidingEnt->GetMatrix());
+							m_vecOffsetFromPhysSurface = footPoint - collidingEnt->GetPosition();
+							m_vecMoveSpeed.z = m_pCurrentPhysSurface->GetSpeed(m_vecOffsetFromPhysSurface).z;
+						}
+						//- rouz edit (ChatGPT)
 				} else {
 					bOnBoat = false;
 				}
@@ -3478,6 +3596,20 @@ CPed::ProcessEntityCollision(CEntity *collidingEnt, CColPoint *collidingPoints)
 	}
 
 	int ourCollidedSpheres = CCollision::ProcessColModels(GetMatrix(), *ourCol, collidingEnt->GetMatrix(), *hisCol, collidingPoints, nil, nil);
+	//+ rouz edit (ChatGPT)
+	// Let the standing contact support the feet without pushing the carrier and ped apart
+	if (PED_VEHICLE_GLUE && bIsStanding && m_pCurrentPhysSurface == collidingEnt
+		&& collidingEnt->IsVehicle() && !collidedWithBoat) {
+		float footHeight = GetPosition().z - FEET_OFFSET;
+		int solidContacts = 0;
+		for (int i = 0; i < ourCollidedSpheres; i++) {
+			if (collidingPoints[i].normal.z > 0.35f && collidingPoints[i].point.z <= footHeight + 0.05f)
+				continue;
+			collidingPoints[solidContacts++] = collidingPoints[i];
+		}
+		ourCollidedSpheres = solidContacts;
+	}
+	//- rouz edit (ChatGPT)
 	if (ourCollidedSpheres > 0 || belowTorsoCollided) {
 		AddCollisionRecord(collidingEnt);
 		if (!collidingEnt->IsBuilding())
@@ -5808,6 +5940,14 @@ CPed::InTheAir(void)
 {
 	CColPoint foundCol;
 	CEntity *foundEnt;
+
+	//+ rouz edit (ChatGPT)
+	// Finish the landing handoff if collision already accepted this airborne ped as standing.
+	if (bIsStanding && !bIsPedDieAnimPlaying && !DyingOrDead()) {
+		SetLanding();
+		return;
+	}
+	//- rouz edit (ChatGPT)
 
 	CVector ourPos = GetPosition();
 	CVector bitBelow = GetPosition();

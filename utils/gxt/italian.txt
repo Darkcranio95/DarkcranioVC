@@ -5084,6 +5084,21 @@ Impostazioni controller
 [FEO_AUD]
 Impostazioni audio
 
+[FEO_EXT]
+Extra
+
+[FEM_SWM]
+Nuoto
+
+[FEM_CLB]
+Arrampicata
+
+[FEM_DRP]
+GOCCE SULLO SCHERMO
+
+[FEL_HUN]
+UNGHERESE
+
 [FEO_DIS]
 Impostazioni video
 
@@ -5161,6 +5176,9 @@ Briefing
 
 [FEP_OPT]
 Opzioni
+
+[FEM_CNT]
+Continua
 
 [FEP_QUI]
 Esci

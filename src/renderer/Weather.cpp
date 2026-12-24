@@ -169,38 +169,47 @@ void CWeather::Update(void)
 		LightningFlash = false;
 		LightningBurst = false;
 	}
-	else{
-		if (LightningBurst) {
-			if ((CGeneral::GetRandomNumber() & 255) >= 32) {
-				// 0.875 probability
-				if (CTimer::GetTimeInMilliseconds() - LightningFlashLastChange > MIN_TIME_BETWEEN_LIGHTNING_FLASH_CHANGES) {
-					bool bOldLightningFlash = LightningFlash;
-					LightningFlash = CGeneral::GetRandomTrueFalse();
-					if (LightningFlash != bOldLightningFlash)
-						LightningFlashLastChange = CTimer::GetTimeInMilliseconds();
+	else
+#ifdef FIX_HIGH_FPS_BUGS
+	// the random chances below are per 30 fps frame
+	for (uint32 frame = 0; frame < CTimer::GetSimFramesPassed(); frame++) {
+#define LIGHTNING_FRAME_COUNTER CTimer::GetSimFrameCounter()
+#else
+	{
+#define LIGHTNING_FRAME_COUNTER CTimer::GetFrameCounter()
+#endif
+			if (LightningBurst) {
+				if ((CGeneral::GetRandomNumber() & 255) >= 32) {
+					// 0.875 probability
+					if (CTimer::GetTimeInMilliseconds() - LightningFlashLastChange > MIN_TIME_BETWEEN_LIGHTNING_FLASH_CHANGES) {
+						bool bOldLightningFlash = LightningFlash;
+						LightningFlash = CGeneral::GetRandomTrueFalse();
+						if (LightningFlash != bOldLightningFlash)
+							LightningFlashLastChange = CTimer::GetTimeInMilliseconds();
+					}
+				}
+				else {
+					// 0.125 probability
+					LightningBurst = false;
+					LightningDuration = Min(LIGHTNING_FRAME_COUNTER - LightningStart, 20);
+					LightningFlash = false;
+					WhenToPlayLightningSound = CTimer::GetTimeInMilliseconds() + 150 * (20 - LightningDuration);
 				}
 			}
 			else {
-				// 0.125 probability
-				LightningBurst = false;
-				LightningDuration = Min(CTimer::GetFrameCounter() - LightningStart, 20);
-				LightningFlash = false;
-				WhenToPlayLightningSound = CTimer::GetTimeInMilliseconds() + 150 * (20 - LightningDuration);
+				if (CGeneral::GetRandomNumber() >= 200) {
+					// lower probability on PC due to randomness bug
+					LightningFlash = false;
+				}
+				else {
+					LightningBurst = true;
+					LightningStart = LIGHTNING_FRAME_COUNTER;
+					LightningFlashLastChange = CTimer::GetTimeInMilliseconds();
+					LightningFlash = true;
+				}
 			}
-		}
-		else {
-			if (CGeneral::GetRandomNumber() >= 200) {
-				// lower probability on PC due to randomness bug
-				LightningFlash = false;
-			}
-			else {
-				LightningBurst = true;
-				LightningStart = CTimer::GetFrameCounter();
-				LightningFlashLastChange = CTimer::GetTimeInMilliseconds();
-				LightningFlash = true;
-			}
-		}
 	}
+#undef LIGHTNING_FRAME_COUNTER
 	if (WhenToPlayLightningSound && CTimer::GetTimeInMilliseconds() > WhenToPlayLightningSound) {
 		DMAudio.PlayOneShot(SoundHandle, SOUND_LIGHTNING, LightningDuration);
 #ifdef IMPROVED_MENU_AND_INPUT

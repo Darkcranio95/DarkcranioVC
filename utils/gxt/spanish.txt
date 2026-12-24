@@ -4967,6 +4967,21 @@ Configuración del mando
 [FEO_AUD]
 Configuración de sonido
 
+[FEO_EXT]
+Extras
+
+[FEM_SWM]
+Nadar
+
+[FEM_CLB]
+Escalar
+
+[FEM_DRP]
+GOTAS EN PANTALLA
+
+[FEL_HUN]
+HÚNGARO
+
 [FEO_DIS]
 Configuración de pantalla
 
@@ -5062,6 +5077,9 @@ Resumen
 
 [FEP_OPT]
 Opciones
+
+[FEM_CNT]
+Continuar
 
 [FEP_QUI]
 Salir del juego

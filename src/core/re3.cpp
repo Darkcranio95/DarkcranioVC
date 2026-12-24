@@ -18,6 +18,7 @@
 #include "Clock.h"
 #include "World.h"
 #include "Vehicle.h"
+#include "Pools.h"
 #include "ModelIndices.h"
 #include "Streaming.h"
 #include "Boat.h"
@@ -136,6 +137,16 @@ void LangUkrSelect(int8 action)
 		FrontEndMenuManager.SaveSettings();
 	}
 }
+
+void LangHunSelect(int8 action)
+{
+	if (action == FEOPTION_ACTION_SELECT) {
+		FrontEndMenuManager.m_PrefsLanguage = CMenuManager::LANGUAGE_HUNGARIAN;
+		FrontEndMenuManager.m_bFrontEnd_ReloadObrTxtGxt = true;
+		FrontEndMenuManager.InitialiseChangedLanguageSettings();
+		FrontEndMenuManager.SaveSettings();
+	}
+}
 #endif
 
 void
@@ -205,6 +216,13 @@ CustomFrontendOptionsPopulate(void)
 		CFileMgr::CloseFile(fd);
 	}
 #endif
+
+	// Latin alphabet, fonts_hun.txd is optional. Listed right under English.
+	if (fd = CFileMgr::OpenFile("text/hungarian.gxt")) {
+		FrontendOptionSetCursor(MENUPAGE_LANGUAGE_SETTINGS, 1, false);
+		FrontendOptionAddDynamic("FEL_HUN", 0, 0, MENUALIGN_CENTER, nil, nil, LangHunSelect, nil, nil);
+		CFileMgr::CloseFile(fd);
+	}
 
 }
 #endif
@@ -857,6 +875,10 @@ DebugMenuEntry *carCol2;
 void
 SpawnCar(int id)
 {
+	// no free vehicle slot would crash, and the game needs a few for its own cars
+	if(CPools::GetVehiclePool()->GetNoOfFreeSpaces() <= 10)
+		return;
+
 	CVector playerpos;
 	CStreaming::RequestModel(id, 0);
 	CStreaming::LoadAllRequestedModels(false);

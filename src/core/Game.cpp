@@ -118,6 +118,7 @@ char CGame::aDatFile[32];
 bool CGame::russianGame = false;
 bool CGame::japaneseGame = false;
 bool CGame::ukrainianGame = false;
+bool CGame::hungarianGame = false;
 #endif
 bool CGame::bRequestAutosave = false;
 bool CGame::bWindowPauseMenuActive = false;
@@ -810,14 +811,10 @@ void CGame::InitialiseWhenRestarting(void)
 	CTimer::Initialise();
 	CSprite2d::SetRecipNearClip();
 
-	if (b_FoundRecentSavedGameWantToLoad || FrontEndMenuManager.m_bWantToLoad)
-	{
+	if (FrontEndMenuManager.m_bWantToLoad)
+		BeginLoadingScreen();
+	else if (b_FoundRecentSavedGameWantToLoad)
 		LoadSplash("splash1");
-#ifndef XBOX_MESSAGE_SCREEN
-		if (FrontEndMenuManager.m_bWantToLoad)
-			FrontEndMenuManager.MessageScreen("FELD_WR", true);
-#endif
-	}
 
 	b_FoundRecentSavedGameWantToLoad = false;
 	

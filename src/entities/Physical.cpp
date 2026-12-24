@@ -104,10 +104,13 @@ CPhysical::Add(void)
 	ystart = CWorld::GetSectorIndexY(bounds.top);
 	yend   = CWorld::GetSectorIndexY(bounds.bottom);
 	ymid   = CWorld::GetSectorIndexY((bounds.top + bounds.bottom)/2.0f);
-	assert(xstart >= 0);
-	assert(xend < NUMSECTORS_X);
-	assert(ystart >= 0);
-	assert(yend < NUMSECTORS_Y);
+	// airliners (and anyone riding them) fly past the edge of the map, keep them in the edge sectors
+	xstart = Clamp(xstart, 0, NUMSECTORS_X-1);
+	xend   = Clamp(xend,   0, NUMSECTORS_X-1);
+	xmid   = Clamp(xmid,   0, NUMSECTORS_X-1);
+	ystart = Clamp(ystart, 0, NUMSECTORS_Y-1);
+	yend   = Clamp(yend,   0, NUMSECTORS_Y-1);
+	ymid   = Clamp(ymid,   0, NUMSECTORS_Y-1);
 
 	for(y = ystart; y <= yend; y++)
 		for(x = xstart; x <= xend; x++){
@@ -169,10 +172,13 @@ CPhysical::RemoveAndAdd(void)
 	ystart = CWorld::GetSectorIndexY(bounds.top);
 	yend   = CWorld::GetSectorIndexY(bounds.bottom);
 	ymid   = CWorld::GetSectorIndexY((bounds.top + bounds.bottom)/2.0f);
-	assert(xstart >= 0);
-	assert(xend < NUMSECTORS_X);
-	assert(ystart >= 0);
-	assert(yend < NUMSECTORS_Y);
+	// airliners (and anyone riding them) fly past the edge of the map, keep them in the edge sectors
+	xstart = Clamp(xstart, 0, NUMSECTORS_X-1);
+	xend   = Clamp(xend,   0, NUMSECTORS_X-1);
+	xmid   = Clamp(xmid,   0, NUMSECTORS_X-1);
+	ystart = Clamp(ystart, 0, NUMSECTORS_Y-1);
+	yend   = Clamp(yend,   0, NUMSECTORS_Y-1);
+	ymid   = Clamp(ymid,   0, NUMSECTORS_Y-1);
 
 	// we'll try to recycle nodes from here
 	CEntryInfoNode *next = m_entryInfoList.first;
@@ -330,6 +336,43 @@ CPhysical::PlacePhysicalRelativeToOtherPhysical(CPhysical *other, CPhysical *phy
 	phys->UpdateRwFrame();
 	CWorld::Add(phys);
 }
+
+//+ rouz edit (ChatGPT)
+static void
+ResyncPedsCarriedByVehicle(CPhysical *surface)
+{
+	// Skip surfaces that should keep the original standing behaviour.
+	if(!PED_VEHICLE_GLUE || !surface->IsVehicle() || ((CVehicle*)surface)->IsBoat())
+		return;
+
+	// Move each standing ped from its vehicle-local anchor into this vehicle frame.
+	for(CPtrNode *node = CWorld::GetMovingEntityList().first; node; node = node->next) {
+		CEntity *ent = (CEntity*)node->item;
+		if(!ent->IsPed())
+			continue;
+
+		CPed *ped = (CPed*)ent;
+		if(ped->bInVehicle || ped->m_attachedTo || !ped->bIsStanding || ped->m_pCurrentPhysSurface != surface)
+			continue;
+
+		CVector surfacePoint = surface->GetMatrix() * ped->surf_rel_origin;
+		ped->m_vecOffsetFromPhysSurface = surfacePoint - surface->GetPosition();
+
+		CVector carriedPos = surfacePoint;
+		carriedPos.z += FEET_OFFSET;
+		ped->SetPosition(carriedPos);
+
+		CVector surfaceVelocity = surface->GetSpeed(ped->m_vecOffsetFromPhysSurface);
+		ped->m_vecMoveSpeed.x = surfaceVelocity.x + ped->m_moved.x;
+		ped->m_vecMoveSpeed.y = surfaceVelocity.y + ped->m_moved.y;
+		ped->m_vecMoveSpeed.z = surfaceVelocity.z;
+
+		ped->GetMatrix().UpdateRW();
+		ped->UpdateRwFrame();
+		ped->RemoveAndAdd();
+	}
+}
+//- rouz edit (ChatGPT)
 
 int32
 CPhysical::ProcessEntityCollision(CEntity *ent, CColPoint *colpoints)
@@ -585,6 +628,31 @@ CPhysical::ApplyAirResistance(void)
 	}
 }
 
+//+ rouz edit (ChatGPT)
+static bool
+IsKinematicCollisionSurface(CEntity *ent)
+{
+	return ent && ent->IsVehicle() && ((CVehicle*)ent)->IsPlane();
+}
+
+static CVector
+GetKinematicCollisionSurfaceSpeed(CEntity *ent, const CVector &point)
+{
+	if(IsKinematicCollisionSurface(ent)){
+		CPhysical *phys = (CPhysical*)ent;
+		return phys->GetSpeed(point - phys->GetPosition());
+	}
+	return CVector(0.0f, 0.0f, 0.0f);
+}
+//- rouz edit (ChatGPT)
+
+// vehicles that carry standing peds along; boats keep the original behaviour
+static bool
+IsGlueVehicle(CEntity *ent)
+{
+	return PED_VEHICLE_GLUE && ent->IsVehicle() && !((CVehicle*)ent)->IsBoat();
+}
+
 bool
 CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulseA, float &impulseB)
 {
@@ -599,8 +667,12 @@ CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulseA, fl
 	float massFactorA;
 	if(B->bPedPhysics){
 		massFactorA = 10.0f;
-		if(B->IsPed() && ((CPed*)B)->m_pCurrentPhysSurface == A)
+		//+ rouz edit (ChatGPT)
+		// Treat a remembered vehicle surface as carried contact while vehicle glue is active.
+		bool bPedCarriedByA = B->IsPed() && (((CPed*)B)->m_pCurrentPhysSurface == A || (IsGlueVehicle(A) && ((CPed*)B)->m_pCurSurface == A));
+		if(bPedCarriedByA)
 			ispedcontactA = true;
+		//- rouz edit (ChatGPT)
 	}else
 		massFactorA = A->bIsHeavy ? 2.0f : 1.0f;
 
@@ -612,8 +684,12 @@ CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulseA, fl
 		else
 			massFactorB = 10.0f;
 
-		if(A->IsPed() && ((CPed*)A)->m_pCurrentPhysSurface == B)
+		//+ rouz edit (ChatGPT)
+		// Treat a remembered vehicle surface as carried contact while vehicle glue is active.
+		bool bPedCarriedByB = A->IsPed() && (((CPed*)A)->m_pCurrentPhysSurface == B || (IsGlueVehicle(B) && ((CPed*)A)->m_pCurSurface == B));
+		if(bPedCarriedByB)
 			ispedcontactB = true;
+		//- rouz edit (ChatGPT)
 	}else
 		massFactorB = B->bIsHeavy ? 2.0f : 1.0f;
 
@@ -784,9 +860,18 @@ CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulseA, fl
 			impulseB = -(eB - speedB) * mB;
 			CVector fA = colpoint.normal*(impulseA/massFactorA);
 			CVector fB = colpoint.normal*(-impulseB/massFactorB);
+			//+ rouz edit (ChatGPT)
+			// Suppress carrier self-collision impulses while the anchor carries the ped.
+			if(ispedcontactB && IsGlueVehicle(B)){
+				impulseA = 0.0f;
+				impulseB = 0.0f;
+				fA = CVector(0.0f, 0.0f, 0.0f);
+				fB = CVector(0.0f, 0.0f, 0.0f);
+			}
+			//- rouz edit (ChatGPT)
 			if(!A->bInfiniteMass){
 				if(fA.z < 0.0f) fA.z = 0.0f;
-				if(ispedcontactB){
+				if(ispedcontactB && !IsGlueVehicle(B)){
 					fA.x *= 2.0f;
 					fA.y *= 2.0f;
 				}
@@ -828,7 +913,16 @@ CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulseA, fl
 			// see above, B is the walking ped here
 			fA *= Min(CTimer::GetFrameTimeStepFix(), 1.0f);
 #endif
-			if(!A->bInfiniteMass && !ispedcontactA){
+			//+ rouz edit (ChatGPT)
+			// Suppress carrier self-collision impulses while the anchor carries the ped.
+			if(ispedcontactA && IsGlueVehicle(A)){
+				impulseA = 0.0f;
+				impulseB = 0.0f;
+				fA = CVector(0.0f, 0.0f, 0.0f);
+				fB = CVector(0.0f, 0.0f, 0.0f);
+			}
+			//- rouz edit (ChatGPT)
+			if(!A->bInfiniteMass && !(ispedcontactA && IsGlueVehicle(A))){
 				if(fA.z < 0.0f) fA.z = 0.0f;
 				A->ApplyMoveForce(fA);
 				A->ApplyTurnForce(fA, pointposA);
@@ -839,7 +933,7 @@ CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulseA, fl
 					if(Abs(speedA) < 0.01f)
 						fB *= 0.5f;
 				}
-				if(ispedcontactA){
+				if(ispedcontactA && !IsGlueVehicle(A)){
 					fB.x *= 2.0f;
 					fB.y *= 2.0f;
 				}
@@ -956,12 +1050,22 @@ CPhysical::ApplyCollisionAlt(CEntity *B, CColPoint &colpoint, float &impulse, CV
 	float normalSpeed;
 	CVector speed;
 	CVector vImpulse;
+	CVector surfaceSpeed = GetKinematicCollisionSurfaceSpeed(B, colpoint.point); // rouz edit (ChatGPT)
+	//+ rouz edit (ChatGPT)
+	// Resolve carrier obstacles using relative motion even when the vehicle is stuck or shifted
+	if (PED_VEHICLE_GLUE && IsPed() && B->IsVehicle() && !((CVehicle*)B)->IsBoat()) {
+		CPed *ped = (CPed*)this;
+		if ((ped->bIsStanding || ped->bWasStanding) && ped->m_pCurrentPhysSurface == B)
+			surfaceSpeed = ((CPhysical*)B)->GetSpeed(colpoint.point - B->GetPosition());
+	}
+	//- rouz edit (ChatGPT)
+	CVector relativeMoveSpeed = m_vecMoveSpeed - surfaceSpeed; // rouz edit (ChatGPT)
 
 	if(GetModelIndex() == MI_BEACHBALL && B != (CEntity*)FindPlayerPed())
 		((CObject*)this)->m_nBeachballBounces = 0;
 
 	if(bPedPhysics){
-		normalSpeed = DotProduct(m_vecMoveSpeed, colpoint.normal);
+		normalSpeed = DotProduct(relativeMoveSpeed, colpoint.normal); // rouz edit (ChatGPT)
 		if(normalSpeed < 0.0f){
 			impulse = -normalSpeed * m_fMass;
 			ApplyMoveForce(colpoint.normal * impulse);
@@ -969,7 +1073,7 @@ CPhysical::ApplyCollisionAlt(CEntity *B, CColPoint &colpoint, float &impulse, CV
 		}
 	}else{
 		CVector pointpos = colpoint.point - GetPosition();
-		speed = GetSpeed(pointpos);
+		speed = GetSpeed(pointpos) - surfaceSpeed; // rouz edit (ChatGPT)
 		normalSpeed = DotProduct(speed, colpoint.normal);
 		if(normalSpeed < 0.0f){
 			int16 elasticityType = 0;
@@ -992,24 +1096,24 @@ CPhysical::ApplyCollisionAlt(CEntity *B, CColPoint &colpoint, float &impulse, CV
 			}
 
 			if(elasticityType == 1 && !bHasContacted &&
-			   Abs(m_vecMoveSpeed.x) < minspeed &&
-			   Abs(m_vecMoveSpeed.y) < minspeed &&
-			   Abs(m_vecMoveSpeed.z) < minspeed*2.0f)
+			   Abs(relativeMoveSpeed.x) < minspeed && // rouz edit (ChatGPT)
+			   Abs(relativeMoveSpeed.y) < minspeed && // rouz edit (ChatGPT)
+			   Abs(relativeMoveSpeed.z) < minspeed*2.0f) // rouz edit (ChatGPT)
 				impulse = -0.98f * normalSpeed * mass;
 			if(elasticityType == 3 &&
-			   Abs(m_vecMoveSpeed.x) < minspeed &&
-			   Abs(m_vecMoveSpeed.y) < minspeed &&
-			   Abs(m_vecMoveSpeed.z) < minspeed*2.0f)
+			   Abs(relativeMoveSpeed.x) < minspeed && // rouz edit (ChatGPT)
+			   Abs(relativeMoveSpeed.y) < minspeed && // rouz edit (ChatGPT)
+			   Abs(relativeMoveSpeed.z) < minspeed*2.0f) // rouz edit (ChatGPT)
 				impulse = -0.8f * normalSpeed * mass;
 			else if(elasticityType == 2 &&
-			   Abs(m_vecMoveSpeed.x) < minspeed &&
-			   Abs(m_vecMoveSpeed.y) < minspeed &&
-			   Abs(m_vecMoveSpeed.z) < minspeed*2.0f)
+			   Abs(relativeMoveSpeed.x) < minspeed && // rouz edit (ChatGPT)
+			   Abs(relativeMoveSpeed.y) < minspeed && // rouz edit (ChatGPT)
+			   Abs(relativeMoveSpeed.z) < minspeed*2.0f) // rouz edit (ChatGPT)
 				impulse = -0.92f * normalSpeed * mass;
 			else if(elasticityType == 4 &&
-			   Abs(m_vecMoveSpeed.x) < minspeed &&
-			   Abs(m_vecMoveSpeed.y) < minspeed &&
-			   Abs(m_vecMoveSpeed.z) < minspeed*2.0f)
+			   Abs(relativeMoveSpeed.x) < minspeed && // rouz edit (ChatGPT)
+			   Abs(relativeMoveSpeed.y) < minspeed && // rouz edit (ChatGPT)
+			   Abs(relativeMoveSpeed.z) < minspeed*2.0f) // rouz edit (ChatGPT)
 				impulse = -0.8f * normalSpeed * mass;
 			else if(IsVehicle() && ((CVehicle*)this)->IsBoat() &&
 			   (colpoint.surfaceB == SURFACE_WOOD_SOLID || colpoint.normal.z < 0.5f))
@@ -1190,9 +1294,10 @@ CPhysical::ApplyFriction(CPhysical *B, float adhesiveLimit, CColPoint &colpoint)
 }
 
 bool
-CPhysical::ApplyFriction(float adhesiveLimit, CColPoint &colpoint)
+CPhysical::ApplyFriction(float adhesiveLimit, CColPoint &colpoint, CEntity *surface) // rouz edit (ChatGPT)
 {
 	CVector speed;
+	CVector surfaceSpeed = GetKinematicCollisionSurfaceSpeed(surface, colpoint.point); // rouz edit (ChatGPT)
 	float normalSpeed;
 	CVector vOtherSpeed;
 	float fOtherSpeed;
@@ -1201,8 +1306,9 @@ CPhysical::ApplyFriction(float adhesiveLimit, CColPoint &colpoint)
 	float impulseLimit;
 
 	if(bPedPhysics){
-		normalSpeed = DotProduct(m_vecMoveSpeed, colpoint.normal);
-		vOtherSpeed = m_vecMoveSpeed - colpoint.normal*normalSpeed;
+		speed = m_vecMoveSpeed - surfaceSpeed; // rouz edit (ChatGPT)
+		normalSpeed = DotProduct(speed, colpoint.normal); // rouz edit (ChatGPT)
+		vOtherSpeed = speed - colpoint.normal*normalSpeed; // rouz edit (ChatGPT)
 
 		fOtherSpeed = vOtherSpeed.Magnitude();
 		if(fOtherSpeed > 0.0f){
@@ -1223,7 +1329,7 @@ CPhysical::ApplyFriction(float adhesiveLimit, CColPoint &colpoint)
 		}
 	}else{
 		CVector pointpos = colpoint.point - GetPosition();
-		speed = GetSpeed(pointpos);
+		speed = GetSpeed(pointpos) - surfaceSpeed; // rouz edit (ChatGPT)
 		normalSpeed = DotProduct(speed, colpoint.normal);
 		vOtherSpeed = speed - colpoint.normal*normalSpeed;
 
@@ -1822,7 +1928,7 @@ CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 							DMAudio.ReportCollision(A, B, aColPoints[i].surfaceA, aColPoints[i].surfaceB, impulseA, Max(turnSpeedDiff, moveSpeedDiff));
 						}
 
-						if(A->ApplyFriction(adhesion, aColPoints[i]))
+						if(A->ApplyFriction(adhesion, aColPoints[i], B)) // rouz edit (ChatGPT)
 							A->bHasContacted = true;
 					}
 				}
@@ -2074,6 +2180,11 @@ CPhysical::ProcessShift(void)
 		ApplyMoveSpeed();
 		ApplyTurnSpeed();
 		GetMatrix().Reorthogonalise();
+		//+ rouz edit (ChatGPT)
+		// Carry standing peds through vehicle shift movement before checking contacts.
+		if(IsVehicle())
+			ResyncPedsCarriedByVehicle(this);
+		//- rouz edit (ChatGPT)
 
 		CWorld::AdvanceCurrentScanCode();
 
@@ -2092,12 +2203,22 @@ CPhysical::ProcessShift(void)
 				if(ProcessCollisionSectorList(node->sector->m_lists)){
 					if(!CWorld::bSecondShift){
 						GetMatrix() = matrix;
+						//+ rouz edit (ChatGPT)
+						// Return carried peds with the vehicle when the shift is rolled back.
+						if(IsVehicle())
+							ResyncPedsCarriedByVehicle(this);
+						//- rouz edit (ChatGPT)
 						return;
 					}
 					hadCollision = true;
 				}
 			if(hadCollision){
 				GetMatrix() = matrix;
+				//+ rouz edit (ChatGPT)
+				// Return carried peds with the vehicle when the shift is rolled back.
+				if(IsVehicle())
+					ResyncPedsCarriedByVehicle(this);
+				//- rouz edit (ChatGPT)
 				return;
 			}
 		}
@@ -2181,6 +2302,11 @@ CPhysical::ProcessCollision(void)
 			ApplyMoveSpeed();
 			ApplyTurnSpeed();
 			GetMatrix().Reorthogonalise();
+			//+ rouz edit (ChatGPT)
+			// Carry standing peds with this vehicle before the fast collision probe.
+			if(IsVehicle())
+				ResyncPedsCarriedByVehicle(this);
+			//- rouz edit (ChatGPT)
 			bSkipLineCol = false;
 			m_bIsVehicleBeingShifted = false;
 
@@ -2207,6 +2333,11 @@ CPhysical::ProcessCollision(void)
 			bUsesCollision = savedUsesCollision;
 			GetMatrix() = savedMatrix;
 			m_vecMoveSpeed = savedMoveSpeed;
+			//+ rouz edit (ChatGPT)
+			// Return carried peds when the fast collision probe rolls the vehicle back.
+			if(IsVehicle())
+				ResyncPedsCarriedByVehicle(this);
+			//- rouz edit (ChatGPT)
 			if(IsVehicle() && ((CVehicle*)this)->bIsLawEnforcer)
 				m_fElasticity *= HIGHSPEED_ELASTICITY_MULT_COPCAR;
 		}
@@ -2249,6 +2380,11 @@ CPhysical::ProcessCollision(void)
 		CTimer::SetTimeStep(i * step);
 		ApplyMoveSpeed();
 		ApplyTurnSpeed();
+		//+ rouz edit (ChatGPT)
+		// Carry standing peds through each vehicle collision substep.
+		if(IsVehicle())
+			ResyncPedsCarriedByVehicle(this);
+		//- rouz edit (ChatGPT)
 		// TODO: get rid of copy paste?
 		if(CheckCollision()){
 			if(IsPed() && m_vecMoveSpeed.z == 0.0f &&
@@ -2257,6 +2393,11 @@ CPhysical::ProcessCollision(void)
 				savedMatrix.GetPosition().z = GetPosition().z;
 			GetMatrix() = savedMatrix;
 			CTimer::SetTimeStep(savedTimeStep);
+			//+ rouz edit (ChatGPT)
+			// Return carried peds when this substep collision rolls the vehicle back.
+			if(IsVehicle())
+				ResyncPedsCarriedByVehicle(this);
+			//- rouz edit (ChatGPT)
 			m_fElasticity = savedElasticity;
 			return;
 		}
@@ -2266,6 +2407,11 @@ CPhysical::ProcessCollision(void)
 			savedMatrix.GetPosition().z = GetPosition().z;
 		GetMatrix() = savedMatrix;
 		CTimer::SetTimeStep(savedTimeStep);
+		//+ rouz edit (ChatGPT)
+		// Return carried peds after the temporary vehicle substep probe.
+		if(IsVehicle())
+			ResyncPedsCarriedByVehicle(this);
+		//- rouz edit (ChatGPT)
 		if(IsVehicle()){
 			CVehicle *veh = (CVehicle*)this;
 			if(veh->m_vehType == VEHICLE_TYPE_CAR){
@@ -2287,6 +2433,11 @@ CPhysical::ProcessCollision(void)
 	ApplyMoveSpeed();
 	ApplyTurnSpeed();
 	GetMatrix().Reorthogonalise();
+	//+ rouz edit (ChatGPT)
+	// Carry standing peds with the vehicle before the final collision check.
+	if(IsVehicle())
+		ResyncPedsCarriedByVehicle(this);
+	//- rouz edit (ChatGPT)
 	m_bIsVehicleBeingShifted = false;
 	bSkipLineCol = false;
 	if(!m_vecMoveSpeed.IsZero() ||
@@ -2299,6 +2450,11 @@ CPhysical::ProcessCollision(void)
 			((CVehicle*)this)->bVehicleColProcessed = true;
 		if(CheckCollision()){
 			GetMatrix() = savedMatrix;
+			//+ rouz edit (ChatGPT)
+			// Return carried peds when the final collision check rolls the vehicle back.
+			if(IsVehicle())
+				ResyncPedsCarriedByVehicle(this);
+			//- rouz edit (ChatGPT)
 			m_fElasticity = savedElasticity;
 			return;
 		}

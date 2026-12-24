@@ -1,5 +1,7 @@
 #include "common.h"
 #include <time.h>
+#include <chrono>
+#include <thread>
 #include "rpmatfx.h"
 #include "rphanim.h"
 #include "rpskin.h"
@@ -20,6 +22,8 @@
 #include "Credits.h"
 #include "CutsceneMgr.h"
 #include "DMAudio.h"
+#include "sampman.h"
+#include "audio_enums.h"
 #include "Darkel.h"
 #include "Debug.h"
 #include "Draw.h"
@@ -113,10 +117,10 @@ bool gbNoMovies;
 #endif
 #ifdef FEATURES_INI
 #ifdef CUSTOM_SWIMMING
-bool bEnableSwimming;
+bool bEnableSwimming = true;
 #endif
 #ifdef CLIMBING
-bool bEnableClimbing;
+bool bEnableClimbing = true;
 #endif
 #ifdef FIRING_AND_AIMING
 bool bEnableFiringAndAiming = true;
@@ -1784,11 +1788,13 @@ Idle(void *arg)
 
 #ifdef SCREEN_DROPLETS
 		ScreenDroplets::Process();
-		// the droplets sample the screen behind them — skip the fullscreen
-		// grab (a swapchain copy) when there are no drops to draw
-		if(ScreenDroplets::ms_numDrops != 0)
-			CPostFX::GetBackBuffer(Scene.camera);
-		ScreenDroplets::Render();
+		if(ScreenDroplets::ms_bUserEnabled){
+			// the droplets sample the screen behind them — skip the fullscreen
+			// grab (a swapchain copy) when there are no drops to draw
+			if(ScreenDroplets::ms_numDrops != 0)
+				CPostFX::GetBackBuffer(Scene.camera);
+			ScreenDroplets::Render();
+		}
 #endif
 
 		tbStartTimer(0, "RenderMotionBlur");
@@ -1890,21 +1896,110 @@ FrontendIdle(void)
 	DoRWStuffEndOfFrame();
 }
 
+// Loading screen for new game and load game: random splash, then a bar that is
+// only for show and fills while the mission complete tune plays.
+#define LOADING_SCREEN_MS 8000
+
+static char loadingSplashName[128];
+static bool loadingSplashChosen;
+
+static void
+DrawLoadingScreenWithBar(float progress)
+{
+	CSprite2d *splash = LoadSplash(loadingSplashName);
+	if(!DoRWStuffStartOfFrame(0, 0, 0, 0, 0, 0, 255))
+		return;
+
+	CSprite2d::SetRecipNearClip();
+	CSprite2d::InitPerFrame();
+	CFont::InitPerFrame();
+	DefinedState();
+	RwRenderStateSet(rwRENDERSTATETEXTUREADDRESS, (void*)rwTEXTUREADDRESSCLAMP);
+	splash->Draw(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(255, 255, 255, 255));
+
+	// same bar as the original loading screen
+	float hpos = SCREEN_SCALE_X(40);
+	float length = SCREEN_WIDTH - SCREEN_SCALE_X(80);
+	float top = SCREEN_HEIGHT - SCREEN_SCALE_Y(14);
+	float bottom = top + SCREEN_SCALE_Y(5);
+	CSprite2d::DrawRect(CRect(hpos-1.0f, top-1.0f, hpos+length+1.0f, bottom+1.0f), CRGBA(40, 53, 68, 255));
+	CSprite2d::DrawRect(CRect(hpos, top, hpos+length, bottom), CRGBA(155, 50, 125, 255));
+	if(progress > 0.0f)
+		CSprite2d::DrawRect(CRect(hpos, top, hpos+length*Min(progress, 1.0f), bottom), CRGBA(255, 150, 225, 255));
+
+	CFont::DrawFonts();
+	DoRWStuffEndOfFrame();
+}
+
+// Shows the screen before the real loading starts. A save loaded from the start
+// menu comes here twice, so the splash is only picked once.
+void
+BeginLoadingScreen(void)
+{
+	if(!loadingSplashChosen){
+		strncpy(loadingSplashName, GetRandomSplashScreen(), sizeof(loadingSplashName) - 1);
+		loadingSplashChosen = true;
+	}
+	psRefreshAndGetWindowMinimizedPause();
+	DrawLoadingScreenWithBar(0.0f);
+}
+
+void
+HoldLoadingScreen(void)
+{
+	const bool music = DMAudio.IsAudioInitialised();
+	const uint8 oldMusicFade = SampleManager.GetMusicFadeVolume();
+
+	CTimer::Suspend(); // the wait must not count as game time
+
+	if(music){
+		// AUDIO\MUSIC\MISCOM.VB, or AUDIO\MISCOM.MP3 where there is no .VB
+		SampleManager.SetMusicFadeVolume(MAX_VOLUME); // the menu faded it to zero
+		SampleManager.SetStreamedFileLoopFlag(FALSE);
+		SampleManager.StartStreamedFile(STREAMED_SOUND_MISSION_COMPLETED, 0);
+		SampleManager.SetStreamedVolumeAndPan(MAX_VOLUME, 63, FALSE);
+	}
+
+	uint32 elapsed = 0;
+	uint32 last = (uint32)(uint64)RsTimer();
+	bool wasMinimized = false;
+	while(!RsGlobal.quit && elapsed < LOADING_SCREEN_MS){
+		const bool minimized = psRefreshAndGetWindowMinimizedPause();
+		if(music && minimized != wasMinimized)
+			SampleManager.PauseStream(minimized);
+		wasMinimized = minimized;
+
+		const uint32 now = (uint32)(uint64)RsTimer();
+		if(!minimized){
+			elapsed += now - last;
+			if(music)
+				SampleManager.Service();
+			DrawLoadingScreenWithBar((float)elapsed / LOADING_SCREEN_MS);
+		}
+		last = now;
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+
+	if(music){
+		SampleManager.StopStreamedFile();
+		SampleManager.SetMusicFadeVolume(oldMusicFade);
+	}
+	loadingSplashChosen = false;
+	CTimer::Resume();
+}
+
 void
 InitialiseGame(void)
 {
-#ifdef RANDOM_SPLASH_SCREEN // Random splash screen
-	int index = CGeneral::GetRandomNumberInRange(0, 14);
-	char splashName[16];
-	sprintf(splashName, "loadsc%d", index);
-	LoadingScreen(nil, nil, splashName);
-#else
-	LoadingScreen(nil, nil, "loadsc0");
-#endif
+	// loading a save goes on to a restart, which holds the screen itself
+	const bool fromSave = FrontEndMenuManager.m_bWantToLoad;
+	BeginLoadingScreen();
 	CGame::Initialise("DATA\\GTA_VC.DAT");
 #ifdef USE_DISCORD_RPC
 	DiscordRPC::Initialize();
 #endif
+	if(!fromSave)
+		HoldLoadingScreen();
 }
 
 RsEventStatus

@@ -702,6 +702,9 @@ public:
 	float m_tJumpAllowedTimer;
 #endif
 
+	// rouz edit
+	CVector surf_rel_origin;
+
 	static void *operator new(size_t) throw();
 	static void *operator new(size_t, int) throw();
 	static void operator delete(void*, size_t) throw();

@@ -2696,7 +2696,7 @@ CStreaming::UpdateMemoryUsed(void)
 #endif
 }
 
-#define STREAM_DIST 80.0f
+#define STREAM_DIST 220.0f	// was 80; draw distance is 2.75x, preload as far so nothing is missing after turning
 
 void
 CStreaming::AddModelsToRequestList(const CVector &pos, int32 flags)
@@ -2738,7 +2738,7 @@ CStreaming::AddModelsToRequestList(const CVector &pos, int32 flags)
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS_OVERLAP], flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_OBJECTS], flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_DUMMIES], flags);
-			}else if(d <= 3*3){
+			}else if(d <= 6*6){
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS], pos.x, pos.y, xmin, ymin, xmax, ymax, flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_BUILDINGS_OVERLAP], pos.x, pos.y, xmin, ymin, xmax, ymax, flags);
 				ProcessEntitiesInSectorList(sect->m_lists[ENTITYLIST_OBJECTS], pos.x, pos.y, xmin, ymin, xmax, ymax, flags);
@@ -2766,7 +2766,7 @@ CStreaming::ProcessEntitiesInSectorList(CPtrList &list, float x, float y, float 
 		if(!e->bStreamingDontDelete && IsAreaVisible(e->m_area) && !e->bDontStream && e->bIsVisible){
 			CTimeModelInfo *mi = (CTimeModelInfo*)CModelInfo::GetModelInfo(e->GetModelIndex());
 			if (mi->GetModelType() != MITYPE_TIME || CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff())) {
-				lodDistSq = sq(mi->GetLargestLodDistance());
+				lodDistSq = sq(mi->GetLargestLodDistance() * TheCamera.LODDistMultiplier);
 				lodDistSq = Min(lodDistSq, sq(STREAM_DIST));
 				pos = CVector2D(e->GetPosition());
 				if(xmin < pos.x && pos.x < xmax &&

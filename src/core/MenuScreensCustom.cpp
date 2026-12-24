@@ -15,6 +15,9 @@
 #include "DMAudio.h"
 #include "FileLoader.h"
 #include "Font.h"
+#ifdef SCREEN_DROPLETS
+#include "screendroplets.h"
+#endif
 #include "Frontend.h"
 #include "Game.h"
 #include "IniFile.h"
@@ -119,6 +122,30 @@
             0, 0, MENUALIGN_LEFT,
 #else
 #define ISLAND_LOADING_SELECTOR
+#endif
+
+#ifdef SCREEN_DROPLETS
+#define DROPLETS_SELECTOR                                                                                                                                      \
+        MENUACTION_CFO_SELECT, "FEM_DRP",                                                                                                                      \
+            {new CCFOSelect((int8 *)&ScreenDroplets::ms_bUserEnabled, "Graphics", "ScreenDroplets", off_on, 2, false)}, 0, 0, MENUALIGN_LEFT,
+#else
+#define DROPLETS_SELECTOR
+#endif
+
+#if defined FEATURES_INI && defined CUSTOM_SWIMMING
+#define SWIMMING_SELECTOR                                                                                                                                      \
+        MENUACTION_CFO_SELECT, "FEM_SWM",                                                                                                                      \
+            {new CCFOSelect((int8 *)&bEnableSwimming, "Features", "Swimming", off_on, 2, false)}, 0, 0, MENUALIGN_LEFT,
+#else
+#define SWIMMING_SELECTOR
+#endif
+
+#if defined FEATURES_INI && defined CLIMBING
+#define CLIMBING_SELECTOR                                                                                                                                      \
+        MENUACTION_CFO_SELECT, "FEM_CLB",                                                                                                                      \
+            {new CCFOSelect((int8 *)&bEnableClimbing, "Features", "Climbing", off_on, 2, false)}, 0, 0, MENUALIGN_LEFT,
+#else
+#define CLIMBING_SELECTOR
 #endif
 
 #ifdef EXTENDED_COLOURFILTER
@@ -266,6 +293,9 @@ RestoreDefGraphics(int8 action)
         FrontEndMenuManager.m_PrefsVsyncDisp = true;
 #ifdef LEGACY_MENU_OPTIONS
         FrontEndMenuManager.m_PrefsVsync = true;
+#endif
+#ifdef SCREEN_DROPLETS
+        ScreenDroplets::ms_bUserEnabled = true;
 #endif
         FrontEndMenuManager.m_PrefsUseWideScreen = false;
         FrontEndMenuManager.m_nDisplayVideoMode = FrontEndMenuManager.m_nPrefsVideoMode;
@@ -1610,6 +1640,14 @@ CMenuScreenCustom aScreens[] = {
         0,
         MENUALIGN_CENTER,
 #endif
+#ifdef FEATURES_INI
+        MENUACTION_CHANGEMENU,
+        "FEO_EXT",
+        {nil, SAVESLOT_NONE, MENUPAGE_EXTRAS},
+        0,
+        0,
+        MENUALIGN_CENTER,
+#endif
         MENUACTION_CHANGEMENU,
         "FEO_LAN",
         {nil, SAVESLOT_NONE, MENUPAGE_LANGUAGE_SETTINGS},
@@ -2056,6 +2094,7 @@ CMenuScreenCustom aScreens[] = {
         0,
         MENUALIGN_LEFT,
 #endif
+                DROPLETS_SELECTOR
                 // re3.cpp inserts here pipeline selectors if neo/neo.txd exists and EXTENDED_PIPELINES defined
                 MENUACTION_CFO_DYNAMIC,
         "FET_DEF",
@@ -2125,6 +2164,24 @@ CMenuScreenCustom aScreens[] = {
         {nil, SAVESLOT_NONE, MENUPAGE_NONE},
         320,
         225,
+        MENUALIGN_CENTER,
+    },
+#endif
+
+#ifdef FEATURES_INI
+    // MENUPAGE_EXTRAS
+    {
+        "FEO_EXT",
+        MENUPAGE_OPTIONS,
+        new CCustomScreenLayout({40, 78, 25, true, true}),
+        nil,
+        SWIMMING_SELECTOR
+        CLIMBING_SELECTOR
+        MENUACTION_GOBACK,
+        "FEDS_TB",
+        {nil, SAVESLOT_NONE, MENUPAGE_NONE},
+        320,
+        0,
         MENUALIGN_CENTER,
     },
 #endif

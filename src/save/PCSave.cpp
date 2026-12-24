@@ -99,6 +99,8 @@ C_PcSave::PcClassSaveRoutine(int32 file, uint8 *data, uint32 size)
 void
 C_PcSave::PopulateSlotInfo()
 {
+	uint64 newestTime = 0;
+	NewestSaveSlot = -1;
 	for (int i = 0; i < SLOT_COUNT; i++) {
 		Slots[i] = SLOT_EMPTY;
 		SlotFileName[i][0] = '\0';
@@ -138,6 +140,11 @@ C_PcSave::PopulateSlotInfo()
 #endif
 				SYSTEMTIME st;
 				memcpy(&st, &header.SaveDateTime, sizeof(SYSTEMTIME));
+				const uint64 when = ((((st.wYear * 13ull + st.wMonth) * 32 + st.wDay) * 24 + st.wHour) * 60 + st.wMinute) * 60 + st.wSecond;
+				if (when > newestTime) {
+					newestTime = when;
+					NewestSaveSlot = i;
+				}
 				const char *month;
 				switch (st.wMonth)
 				{

@@ -49,6 +49,7 @@ public:
 	static bool russianGame;
 	static bool japaneseGame;
 	static bool ukrainianGame;
+	static bool hungarianGame;
 #endif
 	static bool noProstitutes;
 	static bool playingIntro;

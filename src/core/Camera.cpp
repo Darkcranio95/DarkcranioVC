@@ -2250,6 +2250,33 @@ CCamera::GetArrPosForVehicleType(int apperance, int &index)
 	}
 }
 
+#ifdef ASPECT_RATIO_SCALE
+float FindAspectRatio(void);
+#endif
+
+// 16:10 to 16:9 screens get a top cutscene border half as thick
+static bool
+HasThinTopBorder(void)
+{
+#ifdef ASPECT_RATIO_SCALE
+	float ratio = FindAspectRatio();	// the menu's aspect setting, Auto = screen shape
+	return ratio > 1.55f && ratio < 1.8f;
+#else
+	return FrontEndMenuManager.m_PrefsUseWideScreen;
+#endif
+}
+
+// Height of the picture's top and bottom edge between the borders
+static void
+GetBorderEdges(float reduction, float &top, float &bottom)
+{
+	float borderSize = (SCREEN_HEIGHT / 2) * (reduction / 100.f);
+	top = borderSize - SCREEN_SCALE_Y(22.f);
+	bottom = SCREEN_HEIGHT - borderSize - SCREEN_SCALE_Y(14.f);
+	if(HasThinTopBorder())
+		top *= 0.5f;
+}
+
 void
 CCamera::GetScreenRect(CRect &rect)
 {
@@ -2260,9 +2287,7 @@ CCamera::GetScreenRect(CRect &rect)
 		&& CMenuManager::m_PrefsCutsceneBorders
 #endif
 		){
-		float borderSize = (SCREEN_HEIGHT / 2) * (m_ScreenReductionPercentage / 100.f);
-		rect.top = borderSize - SCREEN_SCALE_Y(22.f);
-		rect.bottom = SCREEN_HEIGHT - borderSize - SCREEN_SCALE_Y(14.f);
+		GetBorderEdges(m_ScreenReductionPercentage, rect.top, rect.bottom);
 	}else{
 		rect.top = 0.0f;
 		rect.bottom = SCREEN_HEIGHT;
@@ -2767,9 +2792,7 @@ CCamera::DrawBordersForWideScreen(void)
 {
 	float bottom, top;
 	if (m_WideScreenOn) {
-		float borderSize = (SCREEN_HEIGHT / 2) * (m_ScreenReductionPercentage / 100.f);
-		top = borderSize - SCREEN_SCALE_Y(22.f);
-		bottom = SCREEN_HEIGHT - borderSize - SCREEN_SCALE_Y(14.f);
+		GetBorderEdges(m_ScreenReductionPercentage, top, bottom);
 	} else {
 		top = 0.f;
 		bottom = SCREEN_HEIGHT;

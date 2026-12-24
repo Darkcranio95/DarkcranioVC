@@ -14,7 +14,7 @@ class CAutomobile;
 
 enum{
 	MAX_CARS_TO_KEEP = 2,
-	MAX_CAR_MODELS_IN_ARRAY = 25,
+	MAX_CAR_MODELS_IN_ARRAY = 40,	// was 25, more models stay loaded now
 };
 
 #ifdef FIX_BUGS

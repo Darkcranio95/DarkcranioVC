@@ -137,6 +137,7 @@ uint32 CHud::m_LastWeapon;
 uint32 CHud::m_LastTimeEnergyLost;
 
 CSprite2d CHud::Sprites[NUM_HUD_SPRITES];
+CSprite2d CHud::RadioSprites[10];
 
 struct
 {
@@ -1248,9 +1249,15 @@ if (DrawCrossHairPC && TheCamera.Cams[TheCamera.ActiveCam].Using3rdPersonMouseCa
 
 				float radarBulge = SCREEN_SCALE_X(140.0f) + SCREEN_SCALE_X(8.0f);
 				float rectWidth = SCREEN_WIDTH - SCREEN_SCALE_X(20.0f) - SCREEN_SCALE_X(8.0f) - radarBulge;
+				float centreX = rectWidth / 2.0f + radarBulge;
+				// widescreen has room to sit mid-screen: same gap on both sides keeps clear of the radar
+				if (SCREEN_ASPECT_RATIO > 1.55f) {
+					rectWidth = SCREEN_WIDTH - 2.0f * radarBulge;
+					centreX = SCREEN_WIDTH / 2.0f;
+				}
 				CFont::SetCentreSize(rectWidth);
 
-				CFont::PrintString(rectWidth / 2.0f + radarBulge, SCREEN_SCALE_FROM_BOTTOM(105.f + 2.0f), m_Message);
+				CFont::PrintString(centreX, SCREEN_SCALE_FROM_BOTTOM(92.0f), m_Message);
 			}
 			CFont::SetDropShadowPosition(0);
 		}
@@ -1767,6 +1774,28 @@ void CHud::Initialise()
 		Sprites[i].SetTexture(WeaponFilenames[i].name, WeaponFilenames[i].mask);
 	}
 
+	// The radio station pictures of the sound menu. The menu unloads its own copy when it closes,
+	// so the HUD keeps one in a slot of its own.
+	static const char *radioNames[10][2] = {
+		{"wildstyle", "wildstyleA"}, {"flash", "flashA"}, {"kchat", "kchatA"}, {"fever", "feverA"},
+		{"vrock", "vrockA"}, {"vcpr", "vcprA"}, {"espantoso", "espantosoA"}, {"emotion", "emotionA"},
+		{"wave103", "wave103A"}, {"mp3", "mp3A"}
+	};
+	int radioTXD = CTxdStore::AddTxdSlot("radiologos");
+	CTxdStore::PushCurrentTxd();
+#ifdef MODLOADER
+	ModLoader_Fronten2Txd(radioTXD, "MODELS/FRONTEN2.TXD");
+#else
+	CTxdStore::LoadTxd(radioTXD, "MODELS/FRONTEN2.TXD");
+#endif
+	CTxdStore::AddRef(radioTXD);
+	CTxdStore::SetCurrentTxd(radioTXD);
+	for (int i = 0; i < 10; i++) {
+		RadioSprites[i].SetTexture(radioNames[i][0], radioNames[i][1]);
+		RadioSprites[i].SetAddressing(rwTEXTUREADDRESSBORDER);
+	}
+	CTxdStore::PopCurrentTxd();
+
 	m_pLastZoneName = nil;
 	GetRidOfAllHudMessages();
 	m_pLastVehicleName = nil;
@@ -2007,6 +2036,11 @@ void CHud::Shutdown()
 		Sprites[i].Delete();
 	}
 
+	for (int i = 0; i < 10; ++i) {
+		RadioSprites[i].Delete();
+	}
+	CTxdStore::RemoveTxdSlot(CTxdStore::FindTxdSlot("radiologos"));
+
 	RwTextureDestroy(gpSniperSightTex);
 	gpSniperSightTex = nil;
 
@@ -2024,6 +2058,33 @@ void CHud::Shutdown()
 
 	int HudTXD = CTxdStore::FindTxdSlot("hud");
 	CTxdStore::RemoveTxdSlot(HudTXD);
+}
+
+// Row of station pictures like in the sound menu: the tuned one big in the middle, two on each side dimmed.
+// Returns false if there are no pictures, so the caller can fall back to the station name.
+bool CHud::DrawRadioLogos(int station, int numStations)
+{
+	if (station < 0 || station >= numStations || numStations > 10 || RadioSprites[station].m_pTexture == nil)
+		return false;
+
+	const float small = 70.0f, big = 90.0f, top = 12.0f;
+
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+
+	for (int i = -2; i <= 2; i++) {
+		if (i == 0)
+			continue;
+		float left = i < 0 ? -big / 2 + i * small : big / 2 + (i - 1) * small;
+		int index = (station + i + numStations) % numStations;
+		RadioSprites[index].Draw(SCREEN_WIDTH / 2 + SCREEN_SCALE_X(left), SCREEN_SCALE_Y(top + (big - small) / 2),
+			SCREEN_SCALE_X(small), SCREEN_SCALE_Y(small), CRGBA(100, 100, 255, 130));
+	}
+	RadioSprites[station].Draw(SCREEN_WIDTH / 2 - SCREEN_SCALE_X(big / 2), SCREEN_SCALE_Y(top),
+		SCREEN_SCALE_X(big), SCREEN_SCALE_Y(big), CRGBA(255, 255, 255, 255));
+	return true;
 }
 
 float CHud::DrawFadeState(DRAW_FADE_STATE fadingElement, int forceFadingIn)

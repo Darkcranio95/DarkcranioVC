@@ -43,6 +43,8 @@ bool DoRWStuffStartOfFrame_Horizon(int16 TopRed, int16 TopGreen, int16 TopBlue, 
 void DoRWStuffEndOfFrame(void);
 void PreAllocateRwObjects(void);
 void InitialiseGame(void);
+void BeginLoadingScreen(void);
+void HoldLoadingScreen(void);
 void LoadingScreen(const char *str1, const char *str2, const char *splashscreen);
 void LoadingIslandScreen(const char *levelName);
 CSprite2d *LoadSplash(const char *name);

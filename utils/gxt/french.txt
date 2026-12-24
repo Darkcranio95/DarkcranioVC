@@ -5291,6 +5291,21 @@ Configuration manette
 [FEO_AUD]
 Configuration audio
 
+[FEO_EXT]
+Bonus
+
+[FEM_SWM]
+Natation
+
+[FEM_CLB]
+Escalade
+
+[FEM_DRP]
+GOUTTES À L'ÉCRAN
+
+[FEL_HUN]
+HONGROIS
+
 [FEO_DIS]
 Configuration affichage
 
@@ -5368,6 +5383,9 @@ Briefings
 
 [FEP_OPT]
 Options
+
+[FEM_CNT]
+Continuer
 
 [FEP_QUI]
 Quitter partie

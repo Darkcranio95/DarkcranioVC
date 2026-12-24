@@ -3586,6 +3586,21 @@ Controller Setup
 [FEO_AUD]
 Audio Setup
 
+[FEO_EXT]
+Extras
+
+[FEM_SWM]
+Swimming
+
+[FEM_CLB]
+Climbing
+
+[FEM_DRP]
+SCREEN DROPLETS
+
+[FEL_HUN]
+HUNGARIAN
+
 [FEO_DIS]
 Display Setup
 
@@ -3663,6 +3678,9 @@ Briefs
 
 [FEP_OPT]
 Options
+
+[FEM_CNT]
+Continue
 
 [FEP_QUI]
 Quit Game

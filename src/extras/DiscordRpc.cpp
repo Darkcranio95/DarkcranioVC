@@ -128,6 +128,18 @@ WideToUtf8(const wchar *s, std::string &out)
 			}
 		}
 		uint32 cp = ch < 0x100 ? slots[ch] : ch;
+#ifdef MORE_LANGUAGES
+		if(CGame::hungarianGame) {
+			// Double acute letters sit in the circumflex slots
+			switch(ch) {
+			case 0x90: cp = 0x0150; break;
+			case 0x94: cp = 0x0170; break;
+			case 0xA7: cp = 0x0151; break;
+			case 0xAB: cp = 0x0171; break;
+			default: break;
+			}
+		}
+#endif
 		if(cp == 0) cp = '?';
 		if(cp < 0x80) {
 			out += static_cast<char>(cp);

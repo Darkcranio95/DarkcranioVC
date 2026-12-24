@@ -455,6 +455,201 @@ DoRWStuffStartOfFrame(int16 TopRed, int16 TopGreen, int16 TopBlue, int16 BottomR
 void
 DoRWStuffEndOfFrame(void);
 
+// ------ Main menu over txd\main.txd
+// The picture has the logo in it, so the entries go between the two characters, under the logo.
+// Without the file the original main menu is used. All other menu pages are the original ones.
+
+#define MAINMENU_ART_ASPECT 1.6f // 4096x2560 picture, squeezed into the texture
+#define MAINMENU_CENTRE_U 0.3591f
+#define MAINMENU_FADE_MS 450.0f // cross-fade to and from the other pages
+
+enum { MAINMENU_CONTINUE, MAINMENU_START, MAINMENU_OPTIONS, MAINMENU_QUIT, MAINMENU_ITEMS };
+
+static CSprite2d mainMenuArt;
+static int mainMenuChoice = MAINMENU_CONTINUE;
+static float mainMenuFade = 1.0f; // 0..1 since the last page change
+
+// CONTINUE is only there with a save to continue from
+static int FirstMainMenuItem(void) { return NewestSaveSlot >= 0 ? MAINMENU_CONTINUE : MAINMENU_START; }
+
+static float
+MainMenuCrop(void)
+{
+	// wider than the picture: cut a little off top and bottom (at most 4%), stretch the rest
+	return Clamp(1.0f - MAINMENU_ART_ASPECT / (SCREEN_WIDTH / SCREEN_HEIGHT), 0.0f, 0.04f);
+}
+
+static float MainMenuSpacing(void) { return FirstMainMenuItem() == MAINMENU_CONTINUE ? 0.077f : 0.082f; }
+
+// screen position of an entry's middle
+static float
+MainMenuItemY(int item)
+{
+	const float first = FirstMainMenuItem() == MAINMENU_CONTINUE ? 0.665f : 0.697f;
+	const float v = first + (item - FirstMainMenuItem()) * MainMenuSpacing();
+	const float crop = MainMenuCrop();
+	return (v - crop * 0.5f) / (1.0f - crop) * SCREEN_HEIGHT;
+}
+
+static wchar*
+MainMenuItemText(int item)
+{
+	static const char *keys[MAINMENU_ITEMS] = { "FEM_CNT", "FEP_STG", "FEP_OPT", "FEP_QUI" };
+	wchar *str = TheText.Get(keys[item]);
+	// .gxt without the new key: "Resume" in the same language
+	if(item == MAINMENU_CONTINUE && (str[0] == '\0' || (str[0] == 'F' && str[1] == 'E' && str[2] == 'M' && str[3] == '_')))
+		str = TheText.Get("FEP_RES");
+	return str;
+}
+
+// sets the font up for one entry and returns its width
+static float
+SetMainMenuFont(int item, bool selected)
+{
+	const float scale = selected ? 1.1f : 1.0f;
+	CFont::SetBackgroundOff();
+	CFont::SetPropOn();
+	CFont::SetRightJustifyOff();
+	CFont::SetJustifyOff();
+	CFont::SetCentreOn();
+	CFont::SetCentreSize(SCREEN_WIDTH);
+	CFont::SetWrapx(SCREEN_WIDTH);
+	CFont::SetFontStyle(FONT_LOCALE(FONT_HEADING));
+	CFont::SetScale(MENU_X(0.8f * scale), MENU_Y(1.3f * scale));
+	float width = CFont::GetStringWidth(MainMenuItemText(item), true);
+	const float limit = 0.27f * SCREEN_WIDTH;
+	if(width > limit){ // long words in some languages
+		CFont::SetScale(MENU_X(0.8f * scale) * limit / width, MENU_Y(1.3f * scale));
+		width = limit;
+	}
+	return width;
+}
+
+static int
+MainMenuItemAt(float x, float y)
+{
+	for(int item = FirstMainMenuItem(); item < MAINMENU_ITEMS; item++){
+		const float width = SetMainMenuFont(item, item == mainMenuChoice);
+		if(Abs(x - MAINMENU_CENTRE_U * SCREEN_WIDTH) <= Max(width * 0.5f, 0.08f * SCREEN_WIDTH) + MENU_X(8.0f) &&
+		   Abs(y - MainMenuItemY(item)) <= MainMenuSpacing() * 0.5f * SCREEN_HEIGHT)
+			return item;
+	}
+	return -1;
+}
+
+static void
+LoadMainMenuArt(void)
+{
+	if(mainMenuArt.m_pTexture)
+		return;
+	CFileMgr::SetDir("");
+	// look first: LoadTxd by name retries for ever on a missing file
+	int file = CFileMgr::OpenFile("TXD\\MAIN.TXD", "rb");
+	if(file == 0)
+		return;
+	CFileMgr::CloseFile(file);
+
+	int slot = CTxdStore::FindTxdSlot("mainmenu");
+	if(slot == -1)
+		slot = CTxdStore::AddTxdSlot("mainmenu");
+	CTxdStore::PushCurrentTxd();
+	CTxdStore::LoadTxd(slot, "TXD\\MAIN.TXD");
+	CTxdStore::AddRef(slot);
+	CTxdStore::SetCurrentTxd(slot);
+	mainMenuArt.SetTexture("main");
+	CTxdStore::PopCurrentTxd();
+}
+
+static void
+UnloadMainMenuArt(void)
+{
+	const int slot = CTxdStore::FindTxdSlot("mainmenu");
+	if(slot == -1 || CTxdStore::GetSlot(slot)->texDict == nil)
+		return;
+	mainMenuArt.Delete();
+	CTxdStore::RemoveTxd(slot);
+}
+
+static void
+DrawMainMenuPicture(int alpha)
+{
+	const float top = MainMenuCrop() * 0.5f, bottom = 1.0f - top;
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+	mainMenuArt.SetAddressing(rwTEXTUREADDRESSCLAMP);
+	mainMenuArt.Draw(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(255, 255, 255, alpha),
+		0.0f, top, 1.0f, top, 0.0f, bottom, 1.0f, bottom);
+}
+
+bool
+CMenuManager::IsArtMainMenu(int screen) const
+{
+	return m_bGameNotLoaded && !m_OnlySaveMenu && screen == MENUPAGE_START_MENU && mainMenuArt.m_pTexture;
+}
+
+// stands in for UserInput/ProcessUserInput while the picture menu is up
+void
+CMenuManager::ProcessArtMainMenuInput()
+{
+	CPad *pad = CPad::GetPad(0);
+
+	m_nMouseOldPosX = m_nMousePosX;
+	m_nMouseOldPosY = m_nMousePosY;
+	m_nMousePosX = Clamp((int)m_nMouseTempPosX, 0, (int)SCREEN_WIDTH);
+	m_nMousePosY = Clamp((int)m_nMouseTempPosY, 0, (int)SCREEN_HEIGHT);
+	m_nHoverOption = HOVEROPTION_NOT_HOVERING;
+
+	const int first = FirstMainMenuItem();
+	const int count = MAINMENU_ITEMS - first;
+	const int old = Max(mainMenuChoice, first);
+	mainMenuChoice = old;
+
+	const bool moved = m_nMousePosX != m_nMouseOldPosX || m_nMousePosY != m_nMouseOldPosY;
+	const bool clicked = pad->GetLeftMouseJustUp();
+	const int over = m_bShowMouse ? MainMenuItemAt(m_nMousePosX, m_nMousePosY) : -1;
+	if(over >= 0 && (moved || clicked))
+		mainMenuChoice = over;
+
+	if(m_AllowNavigation){
+		if(pad->GetDownJustDown() || pad->GetAnaloguePadDown() || pad->GetDPadDownJustDown()){
+			m_bShowMouse = false;
+			mainMenuChoice = first + (mainMenuChoice - first + 1) % count;
+		}else if(pad->GetUpJustDown() || pad->GetAnaloguePadUp() || pad->GetDPadUpJustDown()){
+			m_bShowMouse = false;
+			mainMenuChoice = first + (mainMenuChoice - first + count - 1) % count;
+		}
+	}
+	if(mainMenuChoice != old)
+		DMAudio.PlayFrontEndSound(SOUND_FRONTEND_HIGHLIGHT_OPTION, 0);
+
+#ifdef USE_DEBUG_SCRIPT_LOADER
+	if(pad->GetChar('R')){
+		CTheScripts::ScriptToLoad = 1;
+		DoSettingsBeforeStartingAGame();
+		return;
+	}
+#endif
+
+	if(!m_AllowNavigation || m_nMenuFadeAlpha != 255 || m_firstStartCounter != 255)
+		return;
+	const bool enter = pad->GetEnterJustDown() || pad->GetCrossJustDown();
+	if(!enter && !(clicked && over >= 0))
+		return;
+	if(enter)
+		m_bShowMouse = false;
+
+	DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
+	switch(mainMenuChoice){
+	case MAINMENU_CONTINUE:
+		// the same page the load menu goes to after "yes"
+		m_nCurrSaveSlot = NewestSaveSlot;
+		SwitchToNewScreen(MENUPAGE_LOADING_IN_PROGRESS);
+		break;
+	case MAINMENU_START: SwitchToNewScreen(MENUPAGE_NEW_GAME); break;
+	case MAINMENU_OPTIONS: SwitchToNewScreen(MENUPAGE_OPTIONS); break;
+	case MAINMENU_QUIT: SwitchToNewScreen(MENUPAGE_EXIT); break;
+	}
+}
+
 void
 CMenuManager::SwitchToNewScreen(int8 screen)
 {
@@ -490,7 +685,13 @@ CMenuManager::SwitchToNewScreen(int8 screen)
 	if(hasNativeList(m_nPrevScreen)) m_nTotalListRow = 0;
 
 	if(m_nCurrScreen == MENUPAGE_CHOOSE_SAVE_SLOT) m_nCurrOption = 8;
+	if(m_nCurrScreen == MENUPAGE_NONE || m_nCurrScreen == MENUPAGE_START_MENU) {
+		if(m_nPrevScreen == MENUPAGE_NEW_GAME) mainMenuChoice = MAINMENU_START;
+		else if(m_nPrevScreen == MENUPAGE_OPTIONS) mainMenuChoice = MAINMENU_OPTIONS;
+		else if(m_nPrevScreen == MENUPAGE_EXIT) mainMenuChoice = MAINMENU_QUIT;
+	}
 	m_nMenuFadeAlpha = 0;
+	mainMenuFade = 0.0f;
 	m_nOptionHighlightTransitionBlend = 0;
 	m_LastScreenSwitch = CTimer::GetTimeInMillisecondsPauseMode();
 }
@@ -633,6 +834,8 @@ CMenuManager::Initialise(void)
 	m_nMenuFadeAlpha = 0;
 	m_nCurrOption = 0;
 	m_nOptionHighlightTransitionBlend = 0;
+	mainMenuChoice = MAINMENU_CONTINUE;
+	mainMenuFade = 1.0f;
 	CentreMousePointer();
 #ifdef GTA_HANDHELD
 	m_bShowMouse = false;
@@ -2795,10 +2998,12 @@ bool ModHit(float x, float y, float left, float top, float right, float bottom)
 	return x >= left && x < right && y >= top && y < bottom;
 }
 
+// where the "Mods" label was last drawn (top right of the Options page)
+CRect modShortcutRect;
+
 bool ModShortcutHit(float x, float y)
 {
-	return ModHit(x, y, SCREEN_STRETCH_X(15.0f), SCREEN_SCALE_FROM_BOTTOM(38.0f),
-	              SCREEN_STRETCH_X(238.0f), SCREEN_SCALE_FROM_BOTTOM(9.0f));
+	return ModHit(x, y, modShortcutRect.left, modShortcutRect.top, modShortcutRect.right, modShortcutRect.bottom);
 }
 
 FrontendModText::Atlas ModFontAtlas(int language)
@@ -2874,7 +3079,8 @@ void ScrollModRows(ModMenuView &view, int first, int count)
 bool
 CMenuManager::IsModMenuScreen() const
 {
-	return m_bGameNotLoaded && !m_OnlySaveMenu && m_nCurrScreen == MENUPAGE_START_MENU;
+	return m_bGameNotLoaded && !m_OnlySaveMenu &&
+	       (m_nCurrScreen == MENUPAGE_START_MENU || m_nCurrScreen == MENUPAGE_OPTIONS);
 }
 
 void
@@ -2889,17 +3095,23 @@ CMenuManager::DrawModMenuShortcut()
 	text.AppendUtf8(std::to_string(view.snapshot.loadedCount), ascii);
 	if(!view.snapshot.resourceInventoryKnown) text.Append(u"+", ascii);
 	text.Append(u"   [Tab]", ascii);
-	const bool hovered = m_bShowMouse && ModShortcutHit(m_nMousePosX, m_nMousePosY);
 	CFont::SetBackgroundOff();
+	CFont::SetCentreOff();
 	CFont::SetRightJustifyOff();
 	CFont::SetPropOn();
 	CFont::SetFontStyle(FONT_LOCALE(FONT_STANDARD));
 	CFont::SetScale(SCREEN_SCALE_X(0.49f), ModY(0.95f));
 	CFont::SetWrapx(SCREEN_WIDTH);
+	const float width = CFont::GetStringWidth(text.glyphs, true);
+	const float left = SCREEN_STRETCH_FROM_RIGHT(MENUHEADER_POS_X) - width;
+	const float top = SCREEN_SCALE_Y(60.0f);
+	modShortcutRect = CRect(left - SCREEN_SCALE_X(7.0f), top - SCREEN_SCALE_Y(7.0f),
+	                        left + width + SCREEN_SCALE_X(7.0f), top + SCREEN_SCALE_Y(22.0f));
+	const bool hovered = m_bShowMouse && ModShortcutHit(m_nMousePosX, m_nMousePosY);
 	CFont::SetDropShadowPosition(2);
 	CFont::SetDropColor(CRGBA(0, 0, 0, FadeIn(255)));
 	CFont::SetColor(CRGBA(255, hovered ? 210 : 150, 225, FadeIn(255)));
-	CFont::PrintString(SCREEN_STRETCH_X(22.0f), SCREEN_SCALE_FROM_BOTTOM(31.0f), text.glyphs);
+	CFont::PrintString(left, top, text.glyphs);
 	CFont::SetDropShadowPosition(0);
 }
 
@@ -3010,11 +3222,12 @@ CMenuManager::ProcessModMenuInput()
 	CPad *pad = CPad::GetPad(0);
 	const bool alt = pad->GetLeftAlt() || pad->GetRightAlt();
 	const bool tab = pad->GetTabJustDown() && !alt;
+	const bool button = pad->GetSelectJustDown(); // Xbox View, PlayStation Create/Share
 	const bool click = pad->GetLeftMouseJustUp();
 	const float x = Clamp(static_cast<float>(m_nMouseTempPosX), 0.0f, static_cast<float>(SCREEN_WIDTH));
 	const float y = Clamp(static_cast<float>(m_nMouseTempPosY), 0.0f, static_cast<float>(SCREEN_HEIGHT));
 	if(!view.open) {
-		if(!tab && !(click && ModShortcutHit(x, y))) return false;
+		if(!tab && !button && !(click && m_nCurrScreen == MENUPAGE_OPTIONS && ModShortcutHit(x, y))) return false;
 		RefreshModView(true);
 		view.open = true;
 		view.first = view.selected = 0;
@@ -3041,7 +3254,7 @@ CMenuManager::ProcessModMenuInput()
 		view.pressedRow = -1;
 		DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
 	};
-	if(tab || pad->GetEscapeJustDown() || pad->GetBackJustDown()) {
+	if(tab || button || pad->GetEscapeJustDown() || pad->GetBackJustDown()) {
 		close();
 		return true;
 	}
@@ -3138,6 +3351,32 @@ CMenuManager::ProcessModMenuInput()
 	return true;
 }
 #endif
+
+void
+CMenuManager::DrawArtMainMenu()
+{
+#if defined(MODLOADER) || defined(REVC_LEGACY_ASI)
+	if(ModsView().open){
+		DrawModMenu();
+		return;
+	}
+#endif
+	mainMenuChoice = Max(mainMenuChoice, FirstMainMenuItem());
+	for(int item = FirstMainMenuItem(); item < MAINMENU_ITEMS; item++){
+		const bool selected = item == mainMenuChoice;
+		SetMainMenuFont(item, selected);
+		CFont::SetDropShadowPosition(2);
+		CFont::SetDropColor(CRGBA(0, 0, 0, FadeIn(255)));
+		if(selected)
+			CFont::SetColor(CRGBA(LABEL_COLOR.r, LABEL_COLOR.g, LABEL_COLOR.b, FadeIn(255))); // the menu's pink
+		else
+			CFont::SetColor(CRGBA(255, 255, 255, FadeIn(255)));
+		// a glyph is 20 units high at scale 1
+		CFont::PrintString(MAINMENU_CENTRE_U * SCREEN_WIDTH, MainMenuItemY(item) - MENU_Y(selected ? 14.3f : 13.0f), MainMenuItemText(item));
+	}
+	CFont::SetDropShadowPosition(0);
+	CFont::SetCentreOff();
+}
 
 void
 CMenuManager::DrawFrontEnd()
@@ -3328,6 +3567,43 @@ CMenuManager::DrawBackground(bool transitionCall)
 	} else if(m_nMenuFadeAlpha > 255)
 		m_nMenuFadeAlpha = 255;
 
+	// Picture page <-> other page: the other page's background stays solid and the picture cross-fades
+	// over it, so neither dips to black on the way. At start-up the picture fades in from black.
+	static uint32 lastDraw = 0;
+	const uint32 now = CTimer::GetTimeInMillisecondsPauseMode();
+	// time based for a smooth blend; a long frame (loading) must not skip it
+	mainMenuFade = Min(mainMenuFade + Min(now - lastDraw, (uint32)33) / MAINMENU_FADE_MS, 1.0f);
+	lastDraw = now;
+
+	const bool booting = m_firstStartCounter < 255;
+	const bool toArt = IsArtMainMenu(m_nCurrScreen);
+	const bool fromArt = !booting && IsArtMainMenu(m_nPrevScreen);
+	const float eased = mainMenuFade * mainMenuFade * (3.0f - 2.0f * mainMenuFade);
+	float artBlend = (toArt ? eased : 0.0f) + (fromArt ? 1.0f - eased : 0.0f);
+	if(booting) artBlend = toArt ? Clamp(m_nMenuFadeAlpha / 255.0f, 0.0f, 1.0f) : 0.0f;
+
+	if(booting && toArt) {
+		CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, 255));
+	} else if(toArt != fromArt && mainMenuFade < 1.0f) {
+		menuBg.Translate(Min(m_nMenuFadeAlpha, 255));
+		SetFrontEndRenderStates();
+		m_aFrontEndSprites[MENUSPRITE_BACKGROUND].Draw(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(255, 255, 255, 255));
+		CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.bottomLeft_x), SCREEN_STRETCH_Y(menuBg.bottomLeft_y), 0.0f, SCREEN_HEIGHT,
+		                         SCREEN_STRETCH_X(menuBg.topLeft_x), SCREEN_STRETCH_Y(menuBg.topLeft_y), 0.0f, 0.0f, CRGBA(0, 0, 0, 255));
+		CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y), SCREEN_STRETCH_X(menuBg.topLeft_x),
+		                         SCREEN_STRETCH_Y(menuBg.topLeft_y), SCREEN_WIDTH, 0.0f, 0.0f, 0.0f, CRGBA(0, 0, 0, 255));
+		CSprite2d::Draw2DPolygon(SCREEN_WIDTH, SCREEN_HEIGHT, 0.0f, SCREEN_HEIGHT, SCREEN_STRETCH_X(menuBg.bottomRight_x),
+		                         SCREEN_STRETCH_Y(menuBg.bottomRight_y), SCREEN_STRETCH_X(menuBg.bottomLeft_x),
+		                         SCREEN_STRETCH_Y(menuBg.bottomLeft_y), CRGBA(0, 0, 0, 255));
+		CSprite2d::Draw2DPolygon(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_STRETCH_X(menuBg.bottomRight_x), SCREEN_STRETCH_Y(menuBg.bottomRight_y),
+		                         SCREEN_WIDTH, 0.0f, SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y),
+		                         CRGBA(0, 0, 0, 255));
+	}
+	// the border polygons switch blending off: turn it on again before the picture
+	SetFrontEndRenderStates();
+	if(artBlend > 0.0f)
+		DrawMainMenuPicture((int)(artBlend * 255.0f));
+
 	if(!transitionCall && m_firstStartCounter == 255) {
 		int actualAlpha = m_nMenuFadeAlpha;
 		if(actualAlpha < 255) {
@@ -3335,6 +3611,9 @@ CMenuManager::DrawBackground(bool transitionCall)
 			SetFrontEndRenderStates();
 			m_nCurrScreen = m_nPrevScreen;
 			m_nMenuFadeAlpha = 255 - m_nMenuFadeAlpha;
+			if(IsArtMainMenu(m_nCurrScreen)) {
+				DrawArtMainMenu(); // the entries fade out too
+			} else
 			switch(m_nCurrScreen) {
 			case MENUPAGE_SKIN_SELECT: DrawPlayerSetupScreen(false); break;
 #ifdef IMPROVED_MENU_AND_INPUT
@@ -3352,12 +3631,15 @@ CMenuManager::DrawBackground(bool transitionCall)
 		}
 	}
 
+	if(IsArtMainMenu(m_nCurrScreen)) {
+		DrawArtMainMenu();
+	} else
 #if defined(MODLOADER) || defined(REVC_LEGACY_ASI)
 	if(IsModMenuScreen()) {
 		if(ModsView().open) DrawModMenu();
 		else {
 			DrawStandardMenus(true);
-			DrawModMenuShortcut();
+			if(m_nCurrScreen == MENUPAGE_OPTIONS) DrawModMenuShortcut();
 		}
 	} else
 #endif
@@ -3377,15 +3659,15 @@ CMenuManager::DrawBackground(bool transitionCall)
 	CFont::DrawFonts();
 	SetFrontEndRenderStates();
 
-	if(m_nCurrScreen != MENUPAGE_OUTRO)
-		if(m_firstStartCounter == 255) {
-			m_aFrontEndSprites[MENUSPRITE_VCLOGO].Draw(
-			    CRect(SCREEN_STRETCH_X(27.0f), MENU_Y(8.0f), SCREEN_STRETCH_X(27.0f) + MENU_X(130.f), MENU_Y(138.0f)), CRGBA(255, 255, 255, 255));
-		} else {
+	// the picture has its own logo, so the menu's logo fades against it
+	if(m_nCurrScreen != MENUPAGE_OUTRO) {
+		int logoAlpha = (int)(255.0f * (1.0f - artBlend));
+		if(booting) logoAlpha = toArt ? 0 : FadeIn(255);
+		if(logoAlpha > 0)
 			m_aFrontEndSprites[MENUSPRITE_VCLOGO].Draw(
 			    CRect(SCREEN_STRETCH_X(27.0f), MENU_Y(8.0f), SCREEN_STRETCH_X(27.0f) + MENU_X(130.f), MENU_Y(138.0f)),
-			    CRGBA(255, 255, 255, FadeIn(255)));
-		}
+			    CRGBA(255, 255, 255, logoAlpha));
+	}
 
 	if(m_ShowEmptyBindingError) {
 		static uint32 lastBindingError = CTimer::GetTimeInMillisecondsPauseMode();
@@ -3806,11 +4088,13 @@ CMenuManager::InitialiseChangedLanguageSettings()
 		CGame::russianGame = false;
 		CGame::japaneseGame = false;
 		CGame::ukrainianGame = false;
+		CGame::hungarianGame = false;
 		switch(m_PrefsLanguage) {
 		case LANGUAGE_POLISH: CFont::ReloadFonts(FONT_LANGSET_POLISH); break;
 		case LANGUAGE_RUSSIAN: CFont::ReloadFonts(FONT_LANGSET_RUSSIAN); break;
 		case LANGUAGE_JAPANESE: CFont::ReloadFonts(FONT_LANGSET_JAPANESE); break;
 		case LANGUAGE_UKRAINIAN: CFont::ReloadFonts(FONT_LANGSET_UKRAINIAN); break;
+		case LANGUAGE_HUNGARIAN: CFont::ReloadFonts(FONT_LANGSET_HUNGARIAN); break;
 		default: CFont::ReloadFonts(FONT_LANGSET_EFIGS); break;
 		}
 #endif
@@ -3822,6 +4106,7 @@ CMenuManager::InitialiseChangedLanguageSettings()
 		case LANGUAGE_RUSSIAN: CGame::russianGame = true; break;
 		case LANGUAGE_JAPANESE: CGame::japaneseGame = true; break;
 		case LANGUAGE_UKRAINIAN: CGame::ukrainianGame = true; break;
+		case LANGUAGE_HUNGARIAN: CGame::hungarianGame = true; break;
 #endif
 		default: break;
 		}
@@ -3895,6 +4180,10 @@ CMenuManager::LoadAllTextures()
 #endif
 		CStreaming::IHaveUsedStreamingMemory();
 	}
+
+	// only the menu before a game shows the picture: no 32 MB load on every pause
+	if(!m_OnlySaveMenu && m_bGameNotLoaded)
+		LoadMainMenuArt();
 
 	m_bSpritesLoaded = true;
 	CTimer::Update();
@@ -4623,7 +4912,7 @@ static bool
 StatsExportUsesUtf8()
 {
 #ifdef MORE_LANGUAGES
-	return FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_RUSSIAN || FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_UKRAINIAN;
+	return FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_RUSSIAN || FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_UKRAINIAN || FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_HUNGARIAN;
 #else
 	return false;
 #endif
@@ -4650,6 +4939,19 @@ static uint32
 StatsExportCodepoint(wchar c)
 {
 #ifdef MORE_LANGUAGES
+	if(FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_HUNGARIAN) {
+		// utils/gxt/tables/vc_table_hun.txt
+		switch(c) {
+		case 0x90: return 0x0150; // Ő
+		case 0x94: return 0x0170; // Ű
+		case 0xA7: return 0x0151; // ő
+		case 0xAB: return 0x0171; // ű
+		default: {
+			wchar single[2] = {c, 0};
+			return (uint8)UnicodeToAscii(single)[0];
+		}
+		}
+	}
 	if(FrontEndMenuManager.m_PrefsLanguage == CMenuManager::LANGUAGE_UKRAINIAN) {
 		// The Ukrainian table mostly shares the Russian glyph slots, with these
 		// language-specific replacements and a separate slot for Latin 't'.
@@ -5390,6 +5692,11 @@ CMenuManager::UserInput(void)
 	if(ProcessModMenuInput()) return;
 #endif
 	if(!m_bShowMouse && m_nCurrScreen != MENUPAGE_MAP && (m_nMouseOldPosX != m_nMousePosX || m_nMouseOldPosY != m_nMousePosY)) { m_bShowMouse = true; }
+
+	if(IsArtMainMenu(m_nCurrScreen)) {
+		ProcessArtMainMenuInput();
+		return;
+	}
 
 	static int oldOption = -99;
 	oldOption = m_nCurrOption;
@@ -7025,6 +7332,7 @@ CMenuManager::UnloadTextures()
 	if(!CGame::ShouldPreserveWindowPauseMusicMode()) DMAudio.ChangeMusicMode(MUSICMODE_GAME);
 	if(m_bSpritesLoaded) {
 		printf("REMOVE frontend\n");
+		UnloadMainMenuArt();
 		int frontend = CTxdStore::FindTxdSlot("frontend1");
 		for(int i = 0; i < 3; ++i) m_aFrontEndSprites[i].Delete();
 
