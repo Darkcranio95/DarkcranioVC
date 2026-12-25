@@ -417,8 +417,11 @@ UpdateShelter(CPed *ped, Brain &b, uint32 now)
 
 // ------------------------------------------------------- smart roadblocks
 
-#define ROUTE_NODES 16
-#define ROUTE_LENGTH 170.0f
+#define ROUTE_NODES 24
+#define ROUTE_LENGTH 230.0f
+#define ROADBLOCK_PLACE_DIST 150.0f
+#define ROADBLOCK_NEAREST_DIST 100.0f
+#define ROADBLOCK_COP_DIST 160.0f
 #define ROADBLOCK_PAUSE_MS 12000
 
 static uint32 roadblockReady;
@@ -501,6 +504,25 @@ bool
 RoadblockGap(void)
 {
 	return Enabled && SmartRoadblocks;
+}
+
+float
+RoadblockDistance(void)
+{
+	return Enabled && SmartRoadblocks ? ROADBLOCK_PLACE_DIST : 0.0f;
+}
+
+float
+RoadblockNearest(void)
+{
+	return Enabled && SmartRoadblocks ? ROADBLOCK_NEAREST_DIST : 0.0f;
+}
+
+// mission scripts put theirs close to you, leave those as they were
+float
+RoadblockCopDistance(void)
+{
+	return Enabled && SmartRoadblocks && !CTheScripts::IsPlayerOnAMission() ? ROADBLOCK_COP_DIST : 0.0f;
 }
 
 // ------------------------------------------------------------- hired crew
@@ -1361,6 +1383,152 @@ GetsSeat(int i, CVehicle *car)
 	return seats > 0;
 }
 
+// ------------------------------------------------------------- shooting out of the window
+
+#define DRIVEBY_RANGE 30.0f
+
+static void
+StopDriveBy(CPed *ped)
+{
+	static const AnimationId anims[] = { ANIM_STD_CAR_DRIVEBY_LEFT, ANIM_STD_CAR_DRIVEBY_RIGHT,
+		ANIM_STD_CAR_DRIVEBY_LEFT_LO, ANIM_STD_CAR_DRIVEBY_RIGHT_LO, ANIM_BIKE_DRIVEBY_LHS, ANIM_BIKE_DRIVEBY_RHS };
+	for (int i = 0; i < ARRAY_SIZE(anims); i++) {
+		CAnimBlendAssociation *assoc = RpAnimBlendClumpGetAssociation(ped->GetClump(), anims[i]);
+		if (assoc && assoc->blendDelta >= 0.0f) {
+			assoc->blendDelta = -8.0f;
+			if (ped->InVehicle())
+				ped->RemoveWeaponModel(-1);
+		}
+	}
+}
+
+// A passenger shoots at whoever attacks, each from his own side of the car.
+static void
+DriveBy(int i, uint32 now)
+{
+	static uint32 nextShot[CREW_SIZE];
+	static int shotsLeft[CREW_SIZE];
+	static int32 lentTo[CREW_SIZE];
+	static eWeaponType own[CREW_SIZE];
+	CPed *ped = CrewPed(i);
+	if (!ped || ped->DyingOrDead())
+		return;
+	// out of the car he goes back to what he had before
+	if (!ped->InVehicle() && lentTo[i] == CPools::GetPedPool()->GetIndex(ped) + 1) {
+		ped->SetCurrentWeapon(own[i]);
+		lentTo[i] = 0;
+	}
+	if (!ped->InVehicle() || ped->m_nPedState != PED_DRIVING)
+		return;
+	CVehicle *car = ped->m_pMyVehicle;
+	if (!car || car->pDriver == ped || !(car->IsCar() || car->IsBike()))
+		return;
+	int seat = -1;
+	for (int n = 0; n < car->m_nNumMaxPassengers && n < 8; n++)
+		if (car->pPassengers[n] == ped)
+			seat = n;
+	if (seat < 0 || (car->IsCar() && seat > 2))
+		return;
+
+	CPed *enemy = nil;
+	float side = 0.0f, best = sq(DRIVEBY_RANGE);
+	for (int n = 0; n < CREW_ENEMIES; n++) {
+		if (crewEnemies[n].until <= now)
+			continue;
+		CPed *other = CPools::GetPedPool()->GetAt(crewEnemies[n].ped);
+		if (!other || other->DyingOrDead() || IsCrew(other) || IsOffLimits(ped, other)
+			|| (other->InVehicle() && other->m_pMyVehicle == car))
+			continue;
+		CVector to = other->GetPosition() - car->GetPosition();
+		float s = DotProduct(to, car->GetRight()) > 0.0f ? 1.0f : -1.0f;
+		// front right and rear right look right, rear left looks left, a pillion both ways
+		if (car->IsCar() && s != (seat == 1 ? -1.0f : 1.0f))
+			continue;
+		if (to.MagnitudeSqr() < best) {
+			best = to.MagnitudeSqr();
+			enemy = other;
+			side = s;
+		}
+	}
+	if (!enemy) {
+		StopDriveBy(ped);
+		return;
+	}
+
+	// a pistol is no use here, he has something automatic under the seat
+	if (!ped->HasWeaponSlot(WEAPONSLOT_SUBMACHINEGUN)) {
+		int model = CWeaponInfo::GetWeaponInfo(WEAPONTYPE_UZI)->m_nModelId;
+		if (!CStreaming::HasModelLoaded(model)) {
+			CStreaming::RequestModel(model, STREAMFLAGS_DEPENDENCY);
+			return;
+		}
+		ped->GiveWeapon(WEAPONTYPE_UZI, 1000);
+	}
+	eWeaponType type = ped->GetWeapon(WEAPONSLOT_SUBMACHINEGUN).m_eWeaponType;
+	if (ped->GetWeapon()->m_eWeaponType != type) {
+		own[i] = ped->GetWeapon()->m_eWeaponType;
+		lentTo[i] = CPools::GetPedPool()->GetIndex(ped) + 1;
+		ped->SetCurrentWeapon(type);
+	}
+	if (!ped->m_pWeaponModel)
+		ped->AddWeaponModel(CWeaponInfo::GetWeaponInfo(type)->m_nModelId);
+
+	AnimationId anim;
+	if (car->IsBike())
+		anim = side > 0.0f ? ANIM_BIKE_DRIVEBY_RHS : ANIM_BIKE_DRIVEBY_LHS;
+	else if (car->bLowVehicle)
+		anim = side > 0.0f ? ANIM_STD_CAR_DRIVEBY_RIGHT_LO : ANIM_STD_CAR_DRIVEBY_LEFT_LO;
+	else
+		anim = side > 0.0f ? ANIM_STD_CAR_DRIVEBY_RIGHT : ANIM_STD_CAR_DRIVEBY_LEFT;
+	CAnimBlendAssociation *assoc = RpAnimBlendClumpGetAssociation(ped->GetClump(), anim);
+	if (!assoc || assoc->blendDelta < 0.0f) {
+		StopDriveBy(ped);
+		CAnimManager::AddAnimation(ped->GetClump(), car->IsBike() ? ((CBike*)car)->m_bikeAnimType : ASSOCGRP_STD, anim);
+		nextShot[i] = now + 300; // leans out first
+		shotsLeft[i] = 0;
+		return;
+	}
+	if (now < nextShot[i] && nextShot[i] - now < 2000)
+		return;
+	if (shotsLeft[i] <= 0)
+		shotsLeft[i] = 5;
+	nextShot[i] = now + (--shotsLeft[i] > 0 ? 130 : 700);
+
+	CColModel *col = car->GetColModel();
+	CVector seatPos = ((CVehicleModelInfo*)CModelInfo::GetModelInfo(car->GetModelIndex()))->GetFrontSeatPosn();
+	CVector source = car->GetMatrix() * CVector(side * (col->boundingBox.max.x + 0.25f),
+		seatPos.y - (seat == 0 && car->IsCar() ? 0.1f : 0.9f), seatPos.z + 0.55f);
+	source += CTimer::GetTimeStep() * car->m_vecMoveSpeed;
+
+	CVector target = enemy->InVehicle() ? enemy->m_pMyVehicle->GetPosition() : enemy->GetPosition();
+	target.x += CGeneral::GetRandomNumberInRange(-0.8f, 0.8f);
+	target.y += CGeneral::GetRandomNumberInRange(-0.8f, 0.8f);
+	target.z += CGeneral::GetRandomNumberInRange(-0.1f, 0.6f);
+	target = source + (target - source) * 1.2f;
+
+	CColPoint point;
+	CEntity *victim = nil;
+	CWorld::bIncludeBikers = true;
+	CWorld::pIgnoreEntity = car;
+	CWeapon::ProcessLineOfSight(source, target, point, victim, type, ped, true, true, true, true, false, true, false);
+	CWorld::pIgnoreEntity = nil;
+	CWorld::bIncludeBikers = false;
+	// hold fire while a friend is in the way
+	if (victim && (victim == FindPlayerPed() || victim == FindPlayerVehicle()
+		|| (victim->IsPed() && IsCrew((CPed*)victim)) || (victim->IsVehicle() && IsCrewCar((CVehicle*)victim))))
+		return;
+
+	if (victim) {
+		CVector2D ahead(target.x - source.x, target.y - source.y);
+		ahead.Normalise();
+		ped->GetWeapon()->DoBulletImpact(ped, victim, &source, &target, &point, ahead);
+	} else
+		CBulletTraces::AddTrace(&source, &target, type, ped);
+	CParticle::AddParticle(PARTICLE_GUNFLASH, source, CVector(0.0f, 0.0f, 0.0f));
+	DMAudio.PlayOneShot(ped->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
+	CEventList::RegisterEvent(EVENT_GUNSHOT, EVENT_ENTITY_PED, ped, ped, 1000);
+}
+
 static void
 UpdateCrew(uint32 now)
 {
@@ -1596,6 +1764,10 @@ static struct {
 	bool copSent;
 } crime = { CRIME_IDLE, 0, 0, -1, -1, -1, 0, 0, false };
 
+static void ReleaseCar(CVehicle *car, int speed);
+static bool FindRoadAgain(CVehicle *car);
+static bool ChaseIsOver(CVehicle *police, CVehicle *car, uint32 now);
+
 static void
 EndCrime(uint32 now)
 {
@@ -1603,13 +1775,21 @@ EndCrime(uint32 now)
 		CVehicle *police = CPools::GetVehiclePool()->GetAt(crime.police);
 		if (police && police->pDriver && police->pDriver->m_nPedType == PEDTYPE_COP
 			&& police->AutoPilot.m_nCarMission != MISSION_NONE) {
-			police->m_bSirenOrAlarm = false;
-			police->AutoPilot.m_nCarMission = MISSION_NONE; // the cop code goes on from here
+			if (SmartDriving)
+				ReleaseCar(police, 12); // back on patrol
+			else {
+				police->m_bSirenOrAlarm = false;
+				police->AutoPilot.m_nCarMission = MISSION_NONE; // the cop code goes on from here
+			}
 		}
 		CVehicle *car = CPools::GetVehiclePool()->GetAt(crime.car);
 		if (car && car->pDriver && !car->pDriver->IsPlayer() && car->AutoPilot.m_nCarMission == MISSION_CRUISE) {
 			car->AutoPilot.m_nCruiseSpeed = 15;
 			car->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_STOP_FOR_CARS;
+			if (SmartDriving) {
+				CCarCtrl::JoinCarWithRoadSystem(car);
+				FindRoadAgain(car);
+			}
 		}
 	}
 	crime.kind = CRIME_IDLE;
@@ -1656,6 +1836,13 @@ StartMugging(uint32 now)
 	return false;
 }
 
+// tow trucks are left alone by cops, thieves and crashes, on a job or driving home
+static bool
+IsTowTruck(CVehicle *car)
+{
+	return !strcmp(CModelInfo::GetModelInfo(car->GetModelIndex())->GetModelName(), "towtruck");
+}
+
 static bool
 StartCarTheft(uint32 now)
 {
@@ -1674,7 +1861,7 @@ StartCarTheft(uint32 now)
 			CVehicle *car = cars->GetSlot(j);
 			if (!car || !car->IsCar() || car->VehicleCreatedBy != RANDOM_VEHICLE || car->bIsLawEnforcer
 				|| car == player->m_pMyVehicle || car == FindPlayerVehicle() || IsCrewCar(car)
-				|| car->bIsAmbulanceOnDuty || car->bIsFireTruckOnDuty || car->IsTaxi() || car->bIsBus
+				|| car->bIsAmbulanceOnDuty || car->bIsFireTruckOnDuty || car->IsTaxi() || car->bIsBus || IsTowTruck(car)
 				|| !car->pDriver || !Ours(car->pDriver) || car->m_nNumGettingIn
 				|| car->GetMoveSpeed().MagnitudeSqr() > sq(0.03f) || !car->CanPedOpenLocks(thief)
 				|| (car->GetPosition() - thief->GetPosition()).MagnitudeSqr() > sq(10.0f))
@@ -1691,6 +1878,28 @@ StartCarTheft(uint32 now)
 	return false;
 }
 
+static void BeginChase(CVehicle *police, CVehicle *car, uint32 now);
+
+// speeders an event has had its hands on: UpdateSpeeders sees that none stays frozen
+#define SPEEDERS 4
+static struct Speeder { int32 car; uint32 since; CVector at; int tries; } speeders[SPEEDERS];
+static int nextSpeeder;
+
+static void
+TrackSpeeder(CVehicle *car)
+{
+	int32 handle = CPools::GetVehiclePool()->GetIndex(car);
+	int slot = 0;
+	while (slot < SPEEDERS && speeders[slot].car != handle)
+		slot++;
+	if (slot == SPEEDERS)
+		slot = nextSpeeder = (nextSpeeder + 1) % SPEEDERS;
+	speeders[slot].car = handle;
+	speeders[slot].since = CTimer::GetTimeInMilliseconds();
+	speeders[slot].at = car->GetPosition();
+	speeders[slot].tries = 0;
+}
+
 static bool
 StartChase(CVehicle *car, uint32 now)
 {
@@ -1700,6 +1909,14 @@ StartChase(CVehicle *car, uint32 now)
 	if (!police)
 		return false;
 	CCarAI::AddPoliceCarOccupants(police);
+	BeginChase(police, car, now);
+	return true;
+}
+
+static void
+BeginChase(CVehicle *police, CVehicle *car, uint32 now)
+{
+	TrackSpeeder(car);
 	police->AutoPilot.m_pTargetCar = car;
 	car->RegisterReference((CEntity**)&police->AutoPilot.m_pTargetCar);
 	police->AutoPilot.m_nCarMission = MISSION_RAMCAR_FARAWAY;
@@ -1721,7 +1938,6 @@ StartChase(CVehicle *car, uint32 now)
 	crime.until = now + 80000;
 	crime.stoppedAt = 0;
 	crime.rammedAt = 0;
-	return true;
 }
 
 static CVehicle*
@@ -1732,7 +1948,7 @@ FindFugitive(void)
 	for (int i = cars->GetSize() - 1; i >= 0; i--) {
 		CVehicle *car = cars->GetSlot(i);
 		if (!car || !car->IsCar() || car->VehicleCreatedBy != RANDOM_VEHICLE || car->bIsLawEnforcer
-			|| car->bIsAmbulanceOnDuty || car->bIsFireTruckOnDuty || car->IsTaxi() || car->bIsBus || IsCrewCar(car)
+			|| car->bIsAmbulanceOnDuty || car->bIsFireTruckOnDuty || car->IsTaxi() || car->bIsBus || IsCrewCar(car) || IsTowTruck(car)
 			|| car == FindPlayerVehicle() || car->AutoPilot.m_nCarMission != MISSION_CRUISE
 			|| car->AutoPilot.m_nDrivingStyle == DRIVINGSTYLE_AVOID_CARS
 			|| !car->pDriver || !Ours(car->pDriver) || !IsBystander(car->pDriver))
@@ -1759,7 +1975,7 @@ SendNearbyCop(CPed *thief)
 	for (int i = pool->GetSize() - 1; i >= 0; i--) {
 		CPed *cop = pool->GetSlot(i);
 		if (!cop || cop->m_nPedType != PEDTYPE_COP || !Ours(cop) || cop->InVehicle() || !cop->IsPedInControl()
-			|| Fighting(cop) || (cop->GetPosition() - thief->GetPosition()).MagnitudeSqr() > sq(30.0f)
+			|| Fighting(cop) || InRoadside(cop) || (cop->GetPosition() - thief->GetPosition()).MagnitudeSqr() > sq(30.0f)
 			|| !Clear(cop->GetPosition(), thief->GetPosition()))
 			continue;
 		Order(cop, OBJECTIVE_KILL_CHAR_ON_FOOT, thief);
@@ -1838,16 +2054,23 @@ UpdateCrime(uint32 now)
 	{
 		CVehicle *car = CPools::GetVehiclePool()->GetAt(crime.car);
 		CVehicle *police = CPools::GetVehiclePool()->GetAt(crime.police);
+		// he left the car by himself and is running
+		bool bailed = car && car->pDriver != thief && !thief->InVehicle() && police
+			&& (police->GetPosition() - thief->GetPosition()).MagnitudeSqr() < sq(40.0f);
 		if (!car || !police || !police->pDriver || police->pDriver->m_nPedType != PEDTYPE_COP
-			|| car->pDriver != thief || car->GetStatus() == STATUS_WRECKED) {
+			|| (!bailed && (car->pDriver != thief || car->GetStatus() == STATUS_WRECKED))) {
 			EndCrime(now);
 			return;
 		}
-		if (car->GetMoveSpeed().Magnitude() < 0.03f
-			&& (police->GetPosition() - car->GetPosition()).MagnitudeSqr() < sq(15.0f)) {
+		if (!bailed && ChaseIsOver(police, car, now)) {
+			EndCrime(now); // got away
+			return;
+		}
+		if (bailed || (car->GetMoveSpeed().Magnitude() < 0.03f
+			&& (police->GetPosition() - car->GetPosition()).MagnitudeSqr() < sq(15.0f))) {
 			if (!crime.stoppedAt)
 				crime.stoppedAt = now;
-			if (now - crime.stoppedAt > 2500) {
+			if (bailed || now - crime.stoppedAt > 2500) {
 				// caught: on foot from here
 				bool helped = crime.rammedAt && now - crime.rammedAt < 10000;
 				CPed *cop = police->pDriver;
@@ -1855,9 +2078,14 @@ UpdateCrime(uint32 now)
 				car->AutoPilot.m_nCruiseSpeed = 0;
 				police->AutoPilot.m_nCarMission = MISSION_NONE;
 				police->AutoPilot.m_nCruiseSpeed = 0;
-				thief->bFleeAfterExitingCar = true;
+				police->m_bSirenOrAlarm = false;
 				thief->bBeingChasedByPolice = true;
-				Order(thief, OBJECTIVE_LEAVE_CAR, car);
+				if (bailed)
+					thief->SetFindPathAndFlee(cop, 20000);
+				else {
+					thief->bFleeAfterExitingCar = true;
+					Order(thief, OBJECTIVE_LEAVE_CAR, car);
+				}
 				Order(cop, OBJECTIVE_KILL_CHAR_ON_FOOT, thief); // gets out by himself first
 				if (helped)
 					Reward(200);
@@ -1873,10 +2101,1157 @@ UpdateCrime(uint32 now)
 
 // ------------------------------------------------------------------ frame
 
+#include "SmartTow.inl"
+
+// ------------------------------------------------------------- crashes
+
+enum { ACC_NONE, ACC_SHOCK, ACC_MEET, ACC_TALK, ACC_FIGHT, ACC_WAIT, ACC_LEAVE };
+
+static struct {
+	int stage;
+	int32 car[2], ped[2];
+	int hurt;             // which driver stays down, -1 none
+	uint32 until, next, staged;
+	int32 victim;         // somebody for the ambulance
+	uint32 victimUntil;
+} accident = { ACC_NONE, { -1, -1 }, { -1, -1 }, -1, 0, 0, 0, -1, 0 };
+
+static CPed*
+AccidentPed(int i)
+{
+	return accident.ped[i] == -1 ? nil : CPools::GetPedPool()->GetAt(accident.ped[i]);
+}
+
+static CVehicle*
+AccidentCar(int i)
+{
+	return accident.car[i] == -1 ? nil : CPools::GetVehiclePool()->GetAt(accident.car[i]);
+}
+
+static bool
+InAccident(CPed *ped)
+{
+	return accident.stage != ACC_NONE && (AccidentPed(0) == ped || AccidentPed(1) == ped);
+}
+
+// the game sends an ambulance for two or more, a crash gets one for one
+bool
+AmbulanceForOne(void)
+{
+	if (accident.victim == -1 || CTimer::GetTimeInMilliseconds() > accident.victimUntil)
+		return false;
+	CPed *ped = CPools::GetPedPool()->GetAt(accident.victim);
+	return ped && ped->DyingOrDead();
+}
+
+static bool
+CanCrash(CVehicle *car)
+{
+	if (!car || !car->IsCar() || car == FindPlayerVehicle() || car->VehicleCreatedBy != RANDOM_VEHICLE
+		|| car->bIsLawEnforcer || car->bIsAmbulanceOnDuty || car->bIsFireTruckOnDuty || car->bIsBus || IsCrewCar(car)
+		|| IsTowTruck(car) || (car->GetStatus() != STATUS_SIMPLE && car->GetStatus() != STATUS_PHYSICS)
+		|| car->AutoPilot.m_nCarMission != MISSION_CRUISE)
+		return false;
+	CPed *driver = car->pDriver;
+	return driver && Ours(driver) && !Fighting(driver) && !Fleeing(driver)
+		&& (driver->m_nPedType == PEDTYPE_CIVMALE || driver->m_nPedType == PEDTYPE_CIVFEMALE);
+}
+
+static bool
+AccidentAllowed(void)
+{
+	return Accidents && !CTheScripts::IsPlayerOnAMission() && !CGame::IsInInterior() && HurricaneStrength() < 0.2f;
+}
+
+static void
+StartAccident(CVehicle *a, CVehicle *b, uint32 now)
+{
+	CVehicle *cars[2] = { a, b };
+	for (int i = 0; i < 2; i++) {
+		CVehicle *car = cars[i];
+		if (car->GetStatus() == STATUS_SIMPLE)
+			ToRealPhysics(car);
+		car->AutoPilot.m_nCarMission = MISSION_NONE;
+		car->AutoPilot.m_nCruiseSpeed = 0;
+		car->AutoPilot.m_nTempAction = TEMPACT_WAIT;
+		car->AutoPilot.m_nTimeTempAction = now + 3000;
+		// or the game removes it as traffic that got stuck out of sight
+		car->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
+		car->bExtendedRange = true;
+		car->m_nSetPieceExtendedRangeTime = now + 120000;
+		accident.car[i] = CPools::GetVehiclePool()->GetIndex(car);
+		accident.ped[i] = CPools::GetPedPool()->GetIndex(car->pDriver);
+	}
+	accident.stage = ACC_SHOCK;
+	accident.until = now + 1500;
+	accident.hurt = CGeneral::GetRandomNumber() % 3 == 0 ? 1 : -1;
+	accident.next = now + 90000;
+}
+
+static void
+EndAccident(void)
+{
+	for (int i = 0; i < 2; i++) {
+		CPed *ped = AccidentPed(i);
+		if (ped && !ped->DyingOrDead() && !ped->InVehicle() && !Fighting(ped) && !Fleeing(ped) && ped->IsPedInControl()) {
+			ped->ClearObjective();
+			ped->m_prevObjective = OBJECTIVE_NONE;
+			ped->SetWanderPath(CGeneral::GetRandomNumber() & 7);
+		}
+		// called off half way: whoever still sits in his car was told to stand there
+		CVehicle *car = AccidentCar(i);
+		if (car && car->pDriver && !car->pDriver->IsPlayer()
+			&& (car->AutoPilot.m_nCarMission == MISSION_NONE || car->AutoPilot.m_nCruiseSpeed == 0)
+			&& car->GetStatus() != STATUS_WRECKED) {
+			car->SetStatus(STATUS_PHYSICS);
+			CCarCtrl::JoinCarWithRoadSystem(car);
+			car->AutoPilot.m_nCarMission = MISSION_CRUISE;
+			car->AutoPilot.m_nTempAction = TEMPACT_NONE;
+			car->AutoPilot.m_nCruiseSpeed = 12;
+		}
+		accident.ped[i] = accident.car[i] = -1;
+	}
+	accident.stage = ACC_NONE;
+}
+
+// two drivers who have nowhere to go any more
+static void
+UpdateAccident(uint32 now)
+{
+	if (accident.stage == ACC_NONE)
+		return;
+	CPed *ped[2] = { AccidentPed(0), AccidentPed(1) };
+	CVehicle *car[2] = { AccidentCar(0), AccidentCar(1) };
+	for (int i = 0; i < 2; i++) {
+		bool down = i == accident.hurt && accident.stage >= ACC_WAIT;
+		if (!ped[i] || !car[i] || (!down && (ped[i]->DyingOrDead() || Fleeing(ped[i])))) {
+			EndAccident();
+			return;
+		}
+	}
+	if (!AccidentAllowed() || (car[0]->GetPosition() - FindPlayerCoors()).MagnitudeSqr() > sq(200.0f)) {
+		EndAccident();
+		return;
+	}
+	bool late = now >= accident.until;
+
+	switch (accident.stage) {
+	case ACC_SHOCK:
+		if (!late)
+			break;
+		for (int i = 0; i < 2; i++)
+			if (ped[i]->InVehicle() && car[i]->GetMoveSpeed().Magnitude() < 0.05f)
+				Order(ped[i], OBJECTIVE_LEAVE_CAR, car[i]);
+		accident.stage = ACC_MEET;
+		accident.until = now + 20000;
+		break;
+
+	case ACC_MEET:
+		if (late) {
+			accident.stage = ACC_LEAVE;
+			accident.until = now + 25000;
+			break;
+		}
+		for (int i = 0; i < 2; i++)
+			if (ped[i]->InVehicle()) {
+				if (car[i]->GetMoveSpeed().Magnitude() < 0.05f && ped[i]->m_objective != OBJECTIVE_LEAVE_CAR)
+					Order(ped[i], OBJECTIVE_LEAVE_CAR, car[i]);
+				return;
+			}
+		if (!ped[0]->IsPedInControl() || !ped[1]->IsPedInControl())
+			break;
+		if (accident.hurt >= 0) {
+			CPed *victim = ped[accident.hurt];
+			accident.stage = ACC_WAIT;
+			accident.until = now + 40000;
+			victim->m_fHealth = 0.0f; // medics only come for those
+			victim->SetDie();
+			gAccidentManager.ReportAccident(victim);
+			// his car stays behind, somebody has to fetch it
+			TowRequest(car[accident.hurt], victim, false);
+			accident.victim = accident.ped[accident.hurt];
+			accident.victimUntil = now + 90000;
+			CPed *other = ped[1 - accident.hurt];
+			Order(other, OBJECTIVE_GOTO_CHAR_ON_FOOT, victim);
+		} else if ((ped[0]->GetPosition() - ped[1]->GetPosition()).MagnitudeSqr() < sq(3.0f)) {
+			for (int i = 0; i < 2; i++) {
+				ped[i]->ClearObjective();
+				ped[i]->m_prevObjective = OBJECTIVE_NONE;
+				ped[i]->SetChat(ped[1 - i], 9000);
+				ped[i]->Say(SOUND_PED_ANNOYED_DRIVER);
+			}
+			accident.stage = ACC_TALK;
+			accident.until = now + 9000;
+		} else
+			for (int i = 0; i < 2; i++)
+				if (ped[i]->m_objective != OBJECTIVE_GOTO_CHAR_ON_FOOT)
+					Order(ped[i], OBJECTIVE_GOTO_CHAR_ON_FOOT, ped[1 - i]);
+		break;
+
+	case ACC_TALK:
+		if (!late)
+			break;
+		for (int i = 0; i < 2; i++)
+			if (ped[i]->m_nPedState == PED_CHAT)
+				ped[i]->ClearChat();
+		if (CGeneral::GetRandomNumber() % 3 == 0) {
+			Order(ped[0], OBJECTIVE_KILL_CHAR_ON_FOOT, ped[1]);
+			Order(ped[1], OBJECTIVE_KILL_CHAR_ON_FOOT, ped[0]);
+			accident.stage = ACC_FIGHT;
+			accident.until = now + 10000;
+		} else {
+			accident.stage = ACC_LEAVE;
+			accident.until = now + 25000;
+		}
+		break;
+
+	case ACC_FIGHT:
+	case ACC_WAIT:
+		if (!late)
+			break;
+		for (int i = 0; i < 2; i++)
+			if (!ped[i]->DyingOrDead() && ped[i]->IsPedInControl()) {
+				ped[i]->ClearObjective();
+				ped[i]->m_prevObjective = OBJECTIVE_NONE;
+			}
+		accident.stage = ACC_LEAVE;
+		accident.until = now + 25000;
+		break;
+
+	case ACC_LEAVE: {
+		int left = 0;
+		for (int i = 0; i < 2; i++) {
+			// the hurt one walks away once the medics are done with him
+			if (ped[i]->DyingOrDead() || i == accident.hurt)
+				continue;
+			if (ped[i]->InVehicle() && ped[i]->m_nPedState == PED_DRIVING && car[i]->pDriver == ped[i]) {
+				// getting in may already have set him cruising, but at speed 0
+				if (car[i]->AutoPilot.m_nCarMission == MISSION_NONE || car[i]->AutoPilot.m_nCruiseSpeed == 0) {
+					car[i]->SetStatus(STATUS_PHYSICS);
+					CCarCtrl::JoinCarWithRoadSystem(car[i]);
+					car[i]->AutoPilot.m_nCarMission = MISSION_CRUISE;
+					car[i]->AutoPilot.m_nTempAction = TEMPACT_NONE;
+					car[i]->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
+					car[i]->AutoPilot.m_nCruiseSpeed = 12;
+				}
+				continue;
+			}
+			left++;
+			if (ped[i]->IsPedInControl() && ped[i]->m_objective != OBJECTIVE_ENTER_CAR_AS_DRIVER)
+				Order(ped[i], OBJECTIVE_ENTER_CAR_AS_DRIVER, car[i]);
+		}
+		if (left == 0 || late)
+			EndAccident();
+		break;
+	}
+	}
+}
+
+// one that really happened in traffic, checked every frame
+static void
+WatchForCrash(uint32 now)
+{
+	if (accident.stage != ACC_NONE || (now < accident.next && accident.next - now <= 90000) || !AccidentAllowed()
+		|| FindPlayerPed()->m_pWanted->GetWantedLevel() > 0)
+		return;
+	CVehiclePool *pool = CPools::GetVehiclePool();
+	for (int i = pool->GetSize() - 1; i >= 0; i--) {
+		CVehicle *car = pool->GetSlot(i);
+		if (!car || !car->m_pDamageEntity || !car->m_pDamageEntity->IsVehicle()
+			|| car->m_fDamageImpulse < 0.06f * car->m_fMass
+			|| (car->GetPosition() - FindPlayerCoors()).MagnitudeSqr() > sq(80.0f))
+			continue;
+		CVehicle *other = (CVehicle*)car->m_pDamageEntity;
+		if (CanCrash(car) && CanCrash(other)) {
+			StartAccident(car, other, now);
+			return;
+		}
+	}
+}
+
+// one car has just run into the back of another, somewhere you are not looking
+static bool
+StageCrash(uint32 now, float nearest, float farthest)
+{
+	if (accident.stage != ACC_NONE || !AccidentAllowed() || FreePedSlots() < 10
+		|| CPools::GetVehiclePool()->GetNoOfFreeSpaces() < 8)
+		return false;
+
+	CVector where = FindPlayerCoors();
+	CZoneInfo zone;
+	CTheZones::GetZoneInfoForTimeOfDay(&where, &zone);
+	CVehiclePool *pool = CPools::GetVehiclePool();
+	int size = pool->GetSize(), first = CGeneral::GetRandomNumber() % size;
+	for (int n = 0; n < size; n++) {
+		CVehicle *a = pool->GetSlot((first + n) % size);
+		if (!CanCrash(a))
+			continue;
+		float dist = (a->GetPosition() - where).Magnitude2D();
+		if (dist < nearest || dist > farthest || TheCamera.IsSphereVisible(a->GetPosition(), 4.0f))
+			continue;
+
+		int carClass;
+		int mi = CCarCtrl::ChooseModel(&zone, &carClass);
+		if (mi == -1 || carClass == CCarCtrl::COPS || !CStreaming::HasModelLoaded(mi) || CModelInfo::IsBikeModel(mi)
+			|| CModelInfo::IsBoatModel(mi) || mi == MI_BUS || mi == MI_COACH)
+			continue;
+		CVector fwd = a->GetForward();
+		fwd.z = 0.0f;
+		fwd.Normalise();
+		float back = -a->GetColModel()->boundingBox.min.y + CModelInfo::GetColModel(mi)->boundingBox.max.y - 0.1f;
+		CVector pos = a->GetPosition() - fwd * back;
+		if (TheCamera.IsSphereVisible(pos, 4.0f))
+			continue;
+		CEntity *found[4];
+		int16 num = 0;
+		CWorld::FindObjectsKindaColliding(pos, 2.0f, true, &num, 4, found, false, true, false, true, false);
+		bool blocked = false;
+		for (int k = 0; k < num; k++)
+			if (found[k] != a)
+				blocked = true;
+		CColPoint colPoint;
+		CEntity *ground;
+		CVector probe = pos;
+		probe.z += 3.0f;
+		if (blocked || !CWorld::ProcessVerticalLine(probe, pos.z - 10.0f, colPoint, ground, true, false, false, false, false, false, nil))
+			continue;
+
+		float angle = CGeneral::GetRandomNumberInRange(-0.25f, 0.25f);
+		CVector dir(fwd.x * Cos(angle) - fwd.y * Sin(angle), fwd.x * Sin(angle) + fwd.y * Cos(angle), 0.0f);
+		CAutomobile *b = new CAutomobile(mi, RANDOM_VEHICLE);
+		b->GetForward() = dir;
+		b->GetRight() = CVector(dir.y, -dir.x, 0.0f);
+		b->GetUp() = CVector(0.0f, 0.0f, 1.0f);
+		pos.z = colPoint.point.z + b->GetDistanceFromCentreOfMassToBaseOfModel();
+		b->SetPosition(pos);
+		b->SetMoveSpeed(CVector(0.0f, 0.0f, 0.0f));
+		b->SetStatus(STATUS_PHYSICS);
+		b->bEngineOn = true;
+		CWorld::Add(b);
+		if (!b->SetUpDriver()) {
+			CWorld::Remove(b);
+			delete b;
+			return false;
+		}
+		b->AutoPilot.m_nCarMission = MISSION_CRUISE;
+		CCarCtrl::JoinCarWithRoadSystem(b);
+
+		if (a->IsCar()) {
+			((CAutomobile*)a)->Damage.SetPanelStatus(VEHBUMPER_REAR, 2);
+			((CAutomobile*)a)->Damage.ProgressDoorDamage(DOOR_BOOT);
+			((CAutomobile*)a)->SetupDamageAfterLoad();
+		}
+		b->Damage.SetPanelStatus(VEHBUMPER_FRONT, 2);
+		b->Damage.ProgressDoorDamage(DOOR_BONNET);
+		b->SetupDamageAfterLoad();
+		a->m_fHealth = Max(400.0f, a->m_fHealth - 150.0f);
+		b->m_fHealth -= 200.0f;
+		StartAccident(a, b, now);
+		return true;
+	}
+	return false;
+}
+
+// debug menu
+void
+StageAccident(void)
+{
+	uint32 now = CTimer::GetTimeInMilliseconds();
+	if (!Enabled || !FindPlayerPed())
+		return;
+	EndAccident();
+	static wchar text[96];
+	bool made = StageCrash(now, 25.0f, 100.0f);
+	if (made)
+		accident.hurt = 1;
+	AsciiToUnicode(made ? "Crash made out of your view, look around." : "No car out of view to crash. Try again.", text);
+	CHud::SetHelpMessage(text, true);
+}
+
+// ---- club queue: people lined up at night between two spots
+// The first one goes in every so often, the line moves up, and somebody new
+// walks up to the back of it.
+struct Queue {
+	CVector front, back;   // ped positions, from spots saved in game
+	float facing;          // which way the door is from the first place, degrees
+	int from, until;       // open hours
+};
+
+static const Queue queues[] = {
+	{ CVector(493.0f, -79.7f, 11.5f), CVector(493.9f, -90.1f, 10.0f), 46.0f, 20, 3 },
+};
+
+#define QUEUE_PEDS 9
+#define QUEUE_ENTRY_MS 15000
+#define QUEUE_STEPS 2.2f   // three steps from the first place to the door
+
+// pool handles, place 0 is at the door
+static int32 queuePed[ARRAY_SIZE(queues)][QUEUE_PEDS] = { { -1, -1, -1, -1, -1, -1, -1, -1, -1 } };
+
+#define QUEUE_JOINERS 3   // passers-by on their way over at the same time
+
+struct Joiner {
+	int32 ped;
+	uint32 until, gotCloser;         // gives up then, or when he makes no headway
+	float closest;
+	bool roundSide;                  // walks to "via" first
+	CVector via;
+};
+
+static struct QueueState {
+	int32 goingIn;                   // stepping through the door
+	uint32 goingInUntil;
+	Joiner joiner[QUEUE_JOINERS];    // walking up to the back
+	uint32 nextIn, nextJoin;
+	uint32 movedUp;                  // when the line last moved
+	uint32 quietUntil;               // nobody lines up right after trouble
+	bool stood;                      // the first line has been put there
+	int32 gaveUp;                    // this one did not get there, ask somebody else
+} queueState[ARRAY_SIZE(queues)] = { { -1, 0, { { -1 }, { -1 }, { -1 } } } };
+
+static bool
+InQueue(CPed *ped)
+{
+	int32 handle = CPools::GetPedPool()->GetIndex(ped);
+	for (int q = 0; q < ARRAY_SIZE(queues); q++) {
+		if (queueState[q].goingIn == handle)
+			return true;
+		for (int i = 0; i < QUEUE_JOINERS; i++)
+			if (queueState[q].joiner[i].ped == handle)
+				return true;
+		for (int i = 0; i < QUEUE_PEDS; i++)
+			if (queuePed[q][i] == handle)
+				return true;
+	}
+	return false;
+}
+
+static void
+ResetQueues(void)
+{
+	memset(queuePed, -1, sizeof(queuePed));
+	memset(queueState, 0, sizeof(queueState));
+	for (int q = 0; q < ARRAY_SIZE(queues); q++) {
+		queueState[q].goingIn = queueState[q].gaveUp = -1;
+		for (int i = 0; i < QUEUE_JOINERS; i++)
+			queueState[q].joiner[i].ped = -1;
+	}
+}
+
+static CPed*
+QueuePed(int32 handle)
+{
+	return handle == -1 ? nil : CPools::GetPedPool()->GetAt(handle);
+}
+
+static bool
+QueueTrouble(CPed *ped)
+{
+	return ped->DyingOrDead() || ped->InVehicle() || Fleeing(ped) || ped->m_objective != OBJECTIVE_NONE;
+}
+
+// back to an ordinary person walking about
+static void
+LeaveQueue(CPed *ped)
+{
+	if (ped && !ped->DyingOrDead() && ped->m_objective == OBJECTIVE_NONE && ped->IsPedInControl() && !Fleeing(ped)) {
+		if (ped->m_nPedState == PED_CHAT)
+			ped->ClearChat();
+		ped->SetWanderPath(CGeneral::GetRandomNumber() & 7);
+	}
+}
+
+static bool
+QueueOpen(const Queue &queue)
+{
+	int hour = CClock::GetHours();
+	return Enabled && CityRoutines && (hour >= queue.from || hour < queue.until)
+		&& !CTheScripts::IsPlayerOnAMission() && HurricaneStrength() < 0.2f;
+}
+
+static CVector
+QueueSlot(const Queue &queue, int i)
+{
+	CVector spot = queue.front + (queue.back - queue.front) * ((float)i / (QUEUE_PEDS - 1));
+	// nobody stands dead straight behind the other
+	spot.x += i & 1 ? 0.15f : -0.1f;
+	bool found = false;
+	float ground = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, spot.z + 0.5f, &found);
+	if (found && Abs(ground + 1.0f - spot.z) < 1.2f)
+		spot.z = ground + 1.0f;
+	return spot;
+}
+
+static CVector
+QueueDoor(const Queue &queue)
+{
+	float facing = DEGTORAD(queue.facing);
+	return QueueSlot(queue, 0) + CVector(-Sin(facing), Cos(facing), 0.0f) * QUEUE_STEPS;
+}
+
+// which way the one in this place looks: up the line, the first one at the door
+static float
+QueueFacing(const Queue &queue, int i)
+{
+	if (i == 0)
+		return DEGTORAD(queue.facing);
+	CVector here = QueueSlot(queue, i), ahead = QueueSlot(queue, i - 1);
+	return CGeneral::GetRadianAngleBetweenPoints(ahead.x, ahead.y, here.x, here.y);
+}
+
+// nobody and no car standing there. The usual test for peds is too wide for a queue
+static bool
+RoomToStand(const CVector &spot)
+{
+	CPedPool *pool = CPools::GetPedPool();
+	for (int i = pool->GetSize() - 1; i >= 0; i--) {
+		CPed *ped = pool->GetSlot(i);
+		if (ped && (ped->GetPosition() - spot).MagnitudeSqr() < sq(0.7f))
+			return false;
+	}
+	int16 num = 0;
+	CWorld::FindObjectsKindaColliding(spot, 0.3f, true, &num, 2, nil, false, true, false, false, false);
+	return num == 0;
+}
+
+static bool
+QueueHidden(const CVector &pos)
+{
+	float dist = (pos - FindPlayerCoors()).Magnitude();
+	return dist >= 8.0f && (dist >= 60.0f || !TheCamera.IsSphereVisible(pos, 1.0f));
+}
+
+static CPed*
+NewQueuePed(const CVector &pos, float heading)
+{
+	if (FreePedSlots() < 15)
+		return nil;
+	CZoneInfo zone;
+	CVector where = pos;
+	CTheZones::GetZoneInfoForTimeOfDay(&where, &zone);
+	int model = CPopulation::ChooseCivilianOccupation(zone.pedGroup);
+	if (model < 0 || CPopulation::IsSunbather(model))
+		return nil;
+	if (!CStreaming::HasModelLoaded(model)) {
+		CStreaming::RequestModel(model, 0);
+		return nil;
+	}
+	ePedType type = (ePedType)((CPedModelInfo*)CModelInfo::GetModelInfo(model))->m_pedType;
+	if (type != PEDTYPE_CIVMALE && type != PEDTYPE_CIVFEMALE)
+		return nil;
+	CPed *ped = CPopulation::AddPed(type, model, pos);
+	if (!ped)
+		return nil;
+	ped->m_fRotationCur = ped->m_fRotationDest = heading;
+	ped->SetHeading(heading);
+	return ped;
+}
+
+static void
+QueueWalk(CPed *ped, const CVector &spot)
+{
+	if (!ped->IsPedInControl())
+		return;
+	if (ped->m_nPedState == PED_WANDER_PATH)
+		ped->SetIdle();
+	if (ped->m_nPedState == PED_IDLE || ped->m_nPedState == PED_SEEK_POS) {
+		ped->SetSeek(spot, 0.3f);
+		ped->SetMoveState(PEDMOVE_WALK);
+	}
+}
+
+// A passer-by for the back of the line, nobody is made up for this.
+// One who is level with the line or further front goes round to the back of it,
+// by way of "via", instead of pushing in at the door.
+static CPed*
+FindJoiner(int q, int place, Joiner &joiner)
+{
+	const Queue &queue = queues[q];
+	QueueState &state = queueState[q];
+	CVector tail = QueueSlot(queue, place);
+	CVector behind = queue.back - queue.front;
+	behind.z = 0.0f;
+	behind.Normalise();
+	CVector side(behind.y, -behind.x, 0.0f);
+
+	CPed *best = nil;
+	float bestWalk = 50.0f;
+	CPedPool *pool = CPools::GetPedPool();
+	for (int i = pool->GetSize() - 1; i >= 0; i--) {
+		CPed *ped = pool->GetSlot(i);
+		if (!ped || !FreeBystander(ped) || ped->bFadeOut || InQueue(ped) || pool->GetIndex(ped) == state.gaveUp)
+			continue;
+		CVector from = ped->GetPosition();
+		CVector d = from - tail;
+		if (Abs(d.z) > 2.5f || d.MagnitudeSqr2D() >= sq(45.0f))
+			continue;
+		bool round = DotProduct(d, behind) < 0.0f;
+		CVector via = tail + behind * 1.5f + side * (DotProduct(d, side) < 0.0f ? -2.5f : 2.5f);
+		float walk = round ? (via - from).Magnitude2D() + (tail - via).Magnitude2D() : d.Magnitude2D();
+		if (walk >= bestWalk || (round ? !Clear(from, via) || !Clear(via, tail) : !Clear(from, tail)))
+			continue;
+		best = ped;
+		bestWalk = walk;
+		joiner.roundSide = round;
+		joiner.via = via;
+	}
+	return best;
+}
+
+// close the gaps, everybody moves towards the door
+static int
+QueueMoveUp(int q, uint32 now)
+{
+	int count = 0;
+	for (int i = 0; i < QUEUE_PEDS; i++) {
+		if (queuePed[q][i] == -1)
+			continue;
+		if (i != count) {
+			queuePed[q][count] = queuePed[q][i];
+			queuePed[q][i] = -1;
+			queueState[q].movedUp = now;
+			CPed *ped = QueuePed(queuePed[q][count]);
+			if (ped && ped->m_nPedState == PED_CHAT)
+				ped->ClearChat();
+		}
+		count++;
+	}
+	return count;
+}
+
+static void
+UpdateQueue(int q, uint32 now)
+{
+	const Queue &queue = queues[q];
+	QueueState &state = queueState[q];
+	bool open = QueueOpen(queue);
+	bool nearby = (queue.front - FindPlayerCoors()).MagnitudeSqr2D() < sq(90.0f);
+
+	// whoever is gone, in trouble, or sent home
+	for (int i = 0; i < QUEUE_PEDS; i++) {
+		if (queuePed[q][i] == -1)
+			continue;
+		CPed *ped = QueuePed(queuePed[q][i]);
+		bool trouble = ped && (QueueTrouble(ped)
+			|| (ped->GetPosition() - QueueSlot(queue, i)).MagnitudeSqr2D() > sq(8.0f));
+		if (ped && !trouble && open)
+			continue;
+		if (trouble)
+			state.quietUntil = now + 60000;
+		LeaveQueue(ped);
+		queuePed[q][i] = -1;
+	}
+	int count = QueueMoveUp(q, now);
+
+	// the one going in: three steps to the door and he is gone
+	if (state.goingIn != -1) {
+		CPed *ped = QueuePed(state.goingIn);
+		if (!ped || QueueTrouble(ped) || !open) {
+			LeaveQueue(ped);
+			state.goingIn = -1;
+		} else {
+			CVector door = QueueDoor(queue);
+			if ((door - ped->GetPosition()).MagnitudeSqr2D() < sq(0.4f) || now >= state.goingInUntil) {
+				ped->bFadeOut = true; // the game removes him once he is invisible
+				state.goingIn = -1;
+			} else
+				QueueWalk(ped, door);
+		}
+	}
+
+	if (!count)
+		state.nextIn = 0;
+	else if (!state.nextIn)
+		state.nextIn = now + QUEUE_ENTRY_MS;
+	else if (open && now >= state.nextIn && state.goingIn == -1) {
+		CPed *first = QueuePed(queuePed[q][0]);
+		if (first && first->IsPedInControl() && (first->GetPosition() - QueueSlot(queue, 0)).MagnitudeSqr2D() < sq(0.8f)) {
+			if (first->m_nPedState == PED_CHAT)
+				first->ClearChat();
+			state.goingIn = queuePed[q][0];
+			state.goingInUntil = now + 5000;
+			state.nextIn = now + QUEUE_ENTRY_MS;
+			queuePed[q][0] = -1;
+			count = QueueMoveUp(q, now);
+		}
+	}
+
+	// the ones walking up to the back, the first to get there takes the place
+	int coming = 0;
+	for (int i = 0; i < QUEUE_JOINERS; i++) {
+		Joiner &joiner = state.joiner[i];
+		if (joiner.ped == -1)
+			continue;
+		CPed *ped = QueuePed(joiner.ped);
+		if (!ped || QueueTrouble(ped) || !open || count >= QUEUE_PEDS || now >= joiner.until
+			|| now - joiner.gotCloser > 6000) {
+			if (ped && count < QUEUE_PEDS)
+				state.gaveUp = joiner.ped;
+			LeaveQueue(ped);
+			joiner.ped = -1;
+			continue;
+		}
+		CVector spot = QueueSlot(queue, count);
+		if (joiner.roundSide && (joiner.via - ped->GetPosition()).MagnitudeSqr2D() < sq(1.0f)) {
+			joiner.roundSide = false;
+			joiner.closest = 1000.0f;
+		}
+		CVector target = joiner.roundSide ? joiner.via : spot;
+		float dist = (target - ped->GetPosition()).Magnitude2D();
+		if (!joiner.roundSide && dist < 0.75f && ped->IsPedInControl()) {
+			queuePed[q][count++] = joiner.ped;
+			joiner.ped = -1;
+			continue;
+		}
+		if (dist < joiner.closest - 0.5f) {
+			joiner.closest = dist;
+			joiner.gotCloser = now;
+		}
+		QueueWalk(ped, target);
+		coming++;
+	}
+
+	if (!open || !nearby)
+		state.stood = false;
+	else if (now >= state.quietUntil) {
+		// the line is already standing when you come along
+		if (!state.stood && !count) {
+			for (int i = 0; i < QUEUE_PEDS; i++) {
+				CVector spot = QueueSlot(queue, i);
+				if (!QueueHidden(spot) || !RoomToStand(spot))
+					continue;
+				CPed *ped = NewQueuePed(spot, QueueFacing(queue, i));
+				if (ped) {
+					queuePed[q][i] = CPools::GetPedPool()->GetIndex(ped);
+					state.stood = true;
+				}
+			}
+			count = QueueMoveUp(q, now);
+		}
+		// after that only people passing by add to it
+		if (coming < QUEUE_JOINERS && count + coming < QUEUE_PEDS && now >= state.nextJoin) {
+			state.nextJoin = now + 2000;
+			for (int i = 0; i < QUEUE_JOINERS; i++) {
+				Joiner &joiner = state.joiner[i];
+				if (joiner.ped != -1)
+					continue;
+				CPed *ped = FindJoiner(q, count, joiner);
+				if (ped) {
+					joiner.ped = CPools::GetPedPool()->GetIndex(ped);
+					joiner.until = now + 45000;
+					joiner.gotCloser = now;
+					joiner.closest = 1000.0f;
+				}
+				break;
+			}
+		}
+	}
+
+	// keep the places
+	for (int i = 0; i < count; i++) {
+		CPed *ped = QueuePed(queuePed[q][i]);
+		if (!ped || !ped->IsPedInControl())
+			continue;
+		if (ped->m_nPedState == PED_WANDER_PATH)
+			ped->SetIdle();
+		if (ped->m_nPedState != PED_IDLE && ped->m_nPedState != PED_SEEK_POS)
+			continue;
+		CVector spot = QueueSlot(queue, i);
+		if ((spot - ped->GetPosition()).MagnitudeSqr2D() > sq(0.6f)) {
+			// one after the other, like people do
+			if (now - state.movedUp >= (uint32)i * 350)
+				QueueWalk(ped, spot);
+			continue;
+		}
+		if (ped->m_nPedState != PED_IDLE)
+			continue;
+		ped->m_fRotationDest = QueueFacing(queue, i);
+		// now and then two of them talk
+		if (i + 1 < count && (CGeneral::GetRandomNumber() & 255) == 0) {
+			CPed *next = QueuePed(queuePed[q][i + 1]);
+			if (next && next->m_nPedState == PED_IDLE && next->IsPedInControl()
+				&& (next->GetPosition() - QueueSlot(queue, i + 1)).MagnitudeSqr2D() < sq(0.6f)) {
+				uint32 time = 4000 + (CGeneral::GetRandomNumber() & 4095);
+				ped->SetChat(next, time);
+				next->SetChat(ped, time);
+			}
+		}
+	}
+}
+
+static void
+UpdateQueues(uint32 now)
+{
+	if (CGame::IsInInterior())
+		return;
+	for (int q = 0; q < ARRAY_SIZE(queues); q++)
+		UpdateQueue(q, now);
+}
+
+// ---- beach day: groups on towels on the sand, gone when it rains
+#define BEACH_PEOPLE 14
+#define BEACH_SPOTS 16
+
+static struct Bather {
+	bool used, lies;
+	int32 ped, towel;
+	uint32 leaveAt;    // packs up then
+	uint32 lookAt;     // leaving: looks for a way again then
+	bool leaving;
+} bathers[BEACH_PEOPLE];
+static uint32 beachNext, beachReadSpots;
+static CVector beachSpot[BEACH_SPOTS];     // saved in game with "Spot type: beach"
+static float beachSpotHeading[BEACH_SPOTS];
+static int numBeachSpots;
+
+static bool
+InBeach(CPed *ped)
+{
+	int32 handle = CPools::GetPedPool()->GetIndex(ped);
+	for (int i = 0; i < BEACH_PEOPLE; i++)
+		if (bathers[i].used && bathers[i].ped == handle)
+			return true;
+	return false;
+}
+
+static void
+ResetBeach(void)
+{
+	memset(bathers, 0, sizeof(bathers));
+	beachNext = beachReadSpots = 0;
+	numBeachSpots = 0;
+}
+
+static bool
+BeachOpen(void)
+{
+	int hour = CClock::GetHours();
+	return Enabled && CityRoutines && hour >= 10 && hour < 18 && CWeather::Rain <= 0.05f
+		&& HurricaneStrength() < 0.05f && !CTheScripts::IsPlayerOnAMission();
+}
+
+static void
+ReadBeachSpots(void)
+{
+	numBeachSpots = 0;
+	FILE *f = fopen("spots.txt", "r");
+	if (!f)
+		return;
+	char line[128];
+	while (numBeachSpots < BEACH_SPOTS && fgets(line, sizeof(line), f)) {
+		float x, y, z, heading;
+		if (sscanf(line, "beach, %f %f %f, heading %f", &x, &y, &z, &heading) == 4) {
+			beachSpot[numBeachSpots] = CVector(x, y, z);
+			beachSpotHeading[numBeachSpots++] = DEGTORAD(heading);
+		}
+	}
+	fclose(f);
+}
+
+// Where somebody can be put, at ped height. needSand: the ground has to be beach.
+static bool
+BeachGround(const CVector &from, bool needSand, CVector &pos)
+{
+	CColPoint point;
+	CEntity *entity = nil;
+	CVector top = from;
+	top.z += 3.0f;
+	if (!CWorld::ProcessVerticalLine(top, from.z - 20.0f, point, entity, true, false, false, false, false, false, nil))
+		return false;
+	if (needSand && point.surfaceB != SURFACE_SAND && point.surfaceB != SURFACE_SAND_BEACH
+		&& point.surfaceB != SURFACE_CONCRETE_BEACH)
+		return false;
+	float water;
+	if (CWaterLevel::GetWaterLevelNoWaves(from.x, from.y, point.point.z, &water) && water > point.point.z)
+		return false;
+	pos = CVector(from.x, from.y, point.point.z + 1.0f);
+	return true;
+}
+
+static void
+RemoveTowel(Bather &b)
+{
+	if (b.towel == -1)
+		return;
+	CObject *towel = CPools::GetObjectPool()->GetAt(b.towel);
+	if (towel && towel->ObjectCreatedBy == TEMP_OBJECT) {
+		CWorld::Remove(towel);
+		delete towel;
+	}
+	b.towel = -1;
+}
+
+// somebody in swimwear, nil while he is still being loaded
+static CPed*
+NewBather(const CVector &pos, float heading)
+{
+	static const int16 models[] = { MI_HFYBE, MI_HFOBE, MI_HMYBE, MI_HMOBE, MI_BFYBE, MI_BMYBE,
+		MI_BFOBE, MI_BMOBE, MI_WFYBE, MI_WMYBE, MI_WFOBE, MI_WMOBE };
+	int block = CAnimManager::GetAnimationBlockIndex("sunbathe");
+	if (block < 0)
+		return nil;
+	if (!CStreaming::HasAnimLoaded(block)) {
+		CStreaming::RequestAnim(block, STREAMFLAGS_DONT_REMOVE);
+		return nil;
+	}
+	// a random one, or meanwhile any that is loaded already
+	int first = CGeneral::GetRandomNumber() % ARRAY_SIZE(models), model = models[first];
+	if (!CStreaming::HasModelLoaded(model)) {
+		CStreaming::RequestModel(model, 0);
+		int k = 1;
+		while (k < ARRAY_SIZE(models) && !CStreaming::HasModelLoaded(models[(first + k) % ARRAY_SIZE(models)]))
+			k++;
+		if (k == ARRAY_SIZE(models))
+			return nil;
+		model = models[(first + k) % ARRAY_SIZE(models)];
+	}
+	ePedType type = (ePedType)((CPedModelInfo*)CModelInfo::GetModelInfo(model))->m_pedType;
+	if (type != PEDTYPE_CIVMALE && type != PEDTYPE_CIVFEMALE)
+		return nil;
+	CPed *ped = CPopulation::AddPed(type, model, pos);
+	if (!ped)
+		return nil;
+	ped->m_fRotationCur = ped->m_fRotationDest = heading;
+	ped->SetHeading(heading);
+	return ped;
+}
+
+// two to four together: most on towels, sometimes two standing and talking
+static bool
+StartBeachGroup(const CVector &centre, float heading, bool needSand)
+{
+	int size = 2 + CGeneral::GetRandomNumber() % 3;
+	int standing = size == 4 ? 2 : 0;
+	CVector fwd(-Sin(heading), Cos(heading), 0.0f), side(Cos(heading), Sin(heading), 0.0f);
+	int made = 0;
+	for (int k = 0; k < size; k++) {
+		int slot = 0;
+		while (slot < BEACH_PEOPLE && bathers[slot].used)
+			slot++;
+		if (slot == BEACH_PEOPLE || FreePedSlots() < 25)
+			break;
+		bool lies = k < size - standing;
+		CVector at = lies ? centre + side * ((k - (size - standing - 1) * 0.5f) * 1.7f)
+			: centre - fwd * 2.6f + side * (k == size - 1 ? 0.6f : -0.6f);
+		CVector pos;
+		if (!BeachGround(at, needSand, pos) || !QueueHidden(pos) || !RoomToStand(pos))
+			continue;
+		float facing = lies ? heading + CGeneral::GetRandomNumberInRange(-0.15f, 0.15f)
+			: CGeneral::GetRadianAngleBetweenPoints(centre.x - fwd.x * 2.6f, centre.y - fwd.y * 2.6f, pos.x, pos.y);
+		CPed *ped = NewBather(pos, facing);
+		if (!ped)
+			continue;
+		Bather &b = bathers[slot];
+		b.used = true;
+		b.lies = lies;
+		b.leaving = false;
+		b.leaveAt = b.lookAt = 0;
+		b.ped = CPools::GetPedPool()->GetIndex(ped);
+		b.towel = -1;
+		made++;
+		if (lies) {
+			ped->SetWaitState(WAITSTATE_SUN_BATHE_IDLE, nil);
+			CVector toy(pos.x, pos.y, pos.z - 0.96f);
+			CEntity *towel = CWaterLevel::CreateBeachToy(toy, BEACHTOY_ANY_TOWEL);
+			if (towel) {
+				towel->SetHeading(facing);
+				b.towel = CPools::GetObjectPool()->GetIndex((CObject*)towel);
+			}
+			if (!(CGeneral::GetRandomNumber() & 3))
+				CWaterLevel::CreateBeachToy(toy + side * 0.7f, BEACHTOY_LOTION);
+		}
+	}
+	if (made && !(CGeneral::GetRandomNumber() & 3)) {
+		CVector at = centre + fwd * 2.0f, ball;
+		if (BeachGround(at, needSand, ball))
+			CWaterLevel::CreateBeachToy(CVector(ball.x, ball.y, ball.z - 0.7f), BEACHTOY_BALL);
+	}
+	return made > 0;
+}
+
+static bool
+BeachFree(const CVector &pos, float room)
+{
+	for (int i = 0; i < BEACH_PEOPLE; i++) {
+		CPed *ped = bathers[i].used ? CPools::GetPedPool()->GetAt(bathers[i].ped) : nil;
+		if (ped && (ped->GetPosition() - pos).MagnitudeSqr2D() < sq(room))
+			return false;
+	}
+	return true;
+}
+
+// nothing as high as a knee between two places somebody would stand
+static bool
+KneeClear(const CVector &from, const CVector &to)
+{
+	CVector low(0.0f, 0.0f, -0.5f);
+	return CWorld::GetIsLineOfSightClear(from + low, to + low, true, false, false, true, false, false, false);
+}
+
+// Up off the towel. The nearest path is often behind the sea wall, which nobody can climb,
+// so only take one that can be walked straight to; till then along the sand, away from you.
+// True once he is off our hands.
+static bool
+LeaveBeach(CPed *ped, Bather &b, uint32 now)
+{
+	CVector pos = ped->GetPosition(), me = FindPlayerCoors();
+	if (QueueHidden(pos) && (pos - me).MagnitudeSqr() > sq(25.0f)) {
+		ped->bFadeOut = true;
+		return true;
+	}
+	bool stuck = ped->m_nWaitState == WAITSTATE_STUCK;
+	if (!stuck && ped->m_nPedState == PED_SEEK_POS && (ped->m_vecSeekPos - pos).MagnitudeSqr2D() > sq(1.0f))
+		return false;   // on the way
+	if (now < b.lookAt)
+		return false;
+	b.lookAt = now + 1000;
+	if (stuck)
+		ped->ClearWaitState();
+	ped->SetIdle();
+	ped->SetWanderPath(CGeneral::GetRandomNumber() & 7);
+	if (ped->m_nPedState == PED_WANDER_PATH && ped->m_pNextPathNode) {
+		CVector node = ped->m_pNextPathNode->GetPosition();
+		node.z += 1.0f;
+		if ((node - pos).MagnitudeSqr2D() < sq(30.0f) && KneeClear(pos, node))
+			return true;
+		ped->SetIdle();
+	}
+	float away = Atan2(pos.y - me.y, pos.x - me.x);
+	if (stuck)   // something thin in the way, try another line
+		away += CGeneral::GetRandomNumberInRange(-1.5f, 1.5f);
+	for (int n = 0; n < 8; n++) {
+		// straight away from you first, then ever wider to both sides
+		float angle = away + (n + 1) / 2 * (n & 1 ? 0.8f : -0.8f);
+		CVector at = pos + CVector(Cos(angle), Sin(angle), 0.0f) * 12.0f, spot;
+		if (BeachGround(at, true, spot) && Abs(spot.z - pos.z) < 0.7f && KneeClear(pos, spot)) {
+			QueueWalk(ped, spot);
+			break;
+		}
+	}
+	return false;
+}
+
+static void
+UpdateBeach(uint32 now)
+{
+	if (CGame::IsInInterior())
+		return;
+	bool open = BeachOpen();
+	int people = 0;
+	for (int i = 0; i < BEACH_PEOPLE; i++) {
+		Bather &b = bathers[i];
+		if (!b.used)
+			continue;
+		CPed *ped = CPools::GetPedPool()->GetAt(b.ped);
+		if (!ped || ped->DyingOrDead() || ped->InVehicle() || ped->m_objective != OBJECTIVE_NONE) {
+			if (!ped)
+				RemoveTowel(b);
+			b.used = false;
+			continue;
+		}
+		people++;
+		if (Fleeing(ped) || ped->bFleeWhenStanding) {
+			// the game's own flight first, then still to be seen off the beach
+			b.leaving = true;
+			b.towel = -1;   // stays behind
+			continue;
+		}
+		bool lying = ped->m_nWaitState == WAITSTATE_SUN_BATHE_IDLE;
+		if (!open && !b.leaving) {
+			// not all on the same second
+			if (!b.leaveAt)
+				b.leaveAt = now + 1 + (CGeneral::GetRandomNumber() & 4095);
+			else if (now >= b.leaveAt) {
+				b.leaving = true;
+				if (lying) {
+					ped->m_pNextPathNode = nil;
+					ped->bGotUpOfMyOwnAccord = true;
+					ped->SetGetUp();
+					ped->ClearWaitState();
+					lying = false;
+				}
+			}
+		} else if (b.lies && !lying)
+			b.leaving = true;   // got up by himself
+		if (b.leaving) {
+			if (!lying && ped->IsPedInControl() && ped->m_nPedState != PED_GETUP) {
+				RemoveTowel(b);
+				if (ped->m_nPedState == PED_CHAT)
+					ped->ClearChat();
+				if (LeaveBeach(ped, b, now))
+					b.used = false;
+			}
+			continue;
+		}
+		// done talking: stay with the group, no strolling off
+		if (!b.lies && ped->m_nPedState == PED_WANDER_PATH) {
+			ped->SetIdle();
+			ped->SetMoveState(PEDMOVE_STILL);
+		}
+		if (!b.lies && ped->m_nPedState == PED_IDLE && (CGeneral::GetRandomNumber() & 15) == 0)
+			for (int j = 0; j < BEACH_PEOPLE; j++) {
+				if (j == i || !bathers[j].used || bathers[j].lies || bathers[j].leaving)
+					continue;
+				CPed *mate = CPools::GetPedPool()->GetAt(bathers[j].ped);
+				if (mate && mate->m_nPedState == PED_IDLE && (mate->GetPosition() - ped->GetPosition()).MagnitudeSqr() < sq(2.5f)) {
+					uint32 time = 5000 + (CGeneral::GetRandomNumber() & 4095);
+					ped->SetChat(mate, time);
+					mate->SetChat(ped, time);
+					break;
+				}
+			}
+	}
+
+	if (!open || now < beachNext || people > BEACH_PEOPLE - 2)
+		return;
+	beachNext = now + 2000;
+	if (now >= beachReadSpots) {
+		beachReadSpots = now + 30000;
+		ReadBeachSpots();
+	}
+	CVector me = FindPlayerCoors();
+	// your own spots first
+	for (int i = 0; i < numBeachSpots; i++) {
+		float dist = (beachSpot[i] - me).Magnitude2D();
+		if (dist < 90.0f && BeachFree(beachSpot[i], 6.0f) && StartBeachGroup(beachSpot[i], beachSpotHeading[i], false))
+			return;
+	}
+	// otherwise any sand around you
+	for (int n = 0; n < 12; n++) {
+		float angle = CGeneral::GetRandomNumberInRange(0.0f, TWOPI);
+		float dist = CGeneral::GetRandomNumberInRange(20.0f, 70.0f);
+		CVector at = me + CVector(Cos(angle), Sin(angle), 0.0f) * dist, pos;
+		if (!BeachGround(at, true, pos) || !QueueHidden(pos) || !BeachFree(pos, 9.0f))
+			continue;
+		if (StartBeachGroup(pos, CGeneral::GetRandomNumberInRange(0.0f, TWOPI), true))
+			return;
+	}
+}
+
+#include "SmartRoad.inl"
+#include "SmartChase.inl"
+#include "SmartWalk.inl"
+
 bool
 KeepPed(CPed *ped)
 {
-	return IsCrew(ped) && !ped->DyingOrDead();
+	// still waiting for the ambulance
+	if (accident.victim != -1 && CTimer::GetTimeInMilliseconds() <= accident.victimUntil
+		&& CPools::GetPedPool()->GetAt(accident.victim) == ped)
+		return true;
+	if (ped->DyingOrDead())
+		return false;
+	// cops at a block that is still ahead of you
+	if (ped->m_nPedType == PEDTYPE_COP && RoadblockDistance() > 0.0f && ((CCopPed*)ped)->m_nRoadblockVeh
+		&& (ped->GetPosition() - FindPlayerCoors()).MagnitudeSqr() < sq(220.0f))
+		return true;
+	if (InQueue(ped) && (ped->GetPosition() - FindPlayerCoors()).MagnitudeSqr() < sq(100.0f))
+		return true;
+	if (InBeach(ped) && (ped->GetPosition() - FindPlayerCoors()).MagnitudeSqr() < sq(90.0f))
+		return true;
+	if (InRoadside(ped) && (ped->GetPosition() - FindPlayerCoors()).MagnitudeSqr() < sq(170.0f))
+		return true;
+	return IsCrew(ped) || InAccident(ped);
 }
 
 static void
@@ -1898,6 +3273,14 @@ ResetWorld(void)
 	crime.thief = crime.car = crime.police = -1;
 	crime.next = crime.stoppedAt = crime.rammedAt = 0;
 	crime.copSent = false;
+	accident.stage = ACC_NONE;
+	accident.victim = -1;
+	accident.next = accident.staged = 0;
+	ResetTow();
+	ResetQueues();
+	ResetBeach();
+	ResetRoadside();
+	ResetWalking();
 }
 
 static void
@@ -1906,6 +3289,13 @@ UpdateWorld(uint32 now, bool tick)
 	UpdateStorm(now, tick);
 	if (Crew)
 		CrewKeys(now);
+	if (Crew)
+		for (int i = 0; i < CREW_SIZE; i++)
+			DriveBy(i, now);
+	WatchForCrash(now);
+	UpdateTow(now);
+	UpdateRoadside(now);
+	UpdateWalking();
 
 	// collisions are only known for one frame
 	if (crime.kind == CRIME_CHASE && FindPlayerVehicle()) {
@@ -1917,5 +3307,13 @@ UpdateWorld(uint32 now, bool tick)
 		return;
 	UpdateCrew(now);
 	UpdateCrime(now);
+	UpdateAccident(now);
+	UpdateQueues(now);
+	UpdateBeach(now);
+	// now and then one is staged, the first after a few minutes
+	if (!accident.staged)
+		accident.staged = now + 180000;
+	else if (now >= accident.staged)
+		accident.staged = now + (FindPlayerPed()->m_pWanted->GetWantedLevel() == 0 && StageCrash(now, 45.0f, 110.0f) ? 360000 + (CGeneral::GetRandomNumber() & 0x3FFFF) : 15000);
 }
 }

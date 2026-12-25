@@ -801,5 +801,7 @@ bool CPedAttractorManager::IsApproachable(C2dEffect* pEffect, const CMatrix& mat
 	return false;
 }
 
+#include "Garages.h"
+#include "TrafficLights.h"
 #include "SmartAI.inl"
 #include "SmartWorld.inl"

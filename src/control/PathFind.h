@@ -235,6 +235,7 @@ public:
 	bool LoadPathFindData(void);
 	void PreparePathData(void);
 	void CountFloodFillGroups(uint8 type);
+	void MarkRoadCrossings(void);
 	void PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoForObject *objectpathinfo,
 		float maxdist, CPathInfoForObject *detachednodes, int32 numDetached);
 

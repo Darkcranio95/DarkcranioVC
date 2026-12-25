@@ -32,6 +32,7 @@
 #define COPSIGHT_SHOT_RANGE 60.0f
 #define COPSIGHT_TOUCH_RANGE 6.0f
 #define COPSIGHT_DROP_MS 8000     // one star less this often with a new look
+#define COPSIGHT_HIDE_MS 30000    // unseen this long: one to three stars are forgotten
 
 namespace CopSight
 {
@@ -90,10 +91,14 @@ Disguise(CPlayerPed *player)
 	return car && car->IsCar() ? DISGUISE_CAR : DISGUISE_NONE; // same clothes, hidden inside
 }
 
+// own = the car the watcher sits in
 static bool
-Clear(const CVector &from, const CVector &to)
+Clear(const CVector &from, const CVector &to, CEntity *own, bool carsBlock)
 {
-	return CWorld::GetIsLineOfSightClear(from, to, true, false, false, true, false, false, false);
+	CWorld::pIgnoreEntity = own;
+	bool clear = CWorld::GetIsLineOfSightClear(from, to, true, carsBlock, false, true, false, false, false);
+	CWorld::pIgnoreEntity = nil;
+	return clear;
 }
 
 static bool
@@ -103,7 +108,9 @@ AnyoneSeesPlayer(CPlayerPed *player, int disguise)
 	static const float footRange[] = { COPSIGHT_FOOT_RANGE, 14.0f, 0.0f };
 	static const float carRange[] = { COPSIGHT_CAR_RANGE, 18.0f, 0.0f };
 	CVector target = FindPlayerCoors();
-	target.z += 0.5f;
+	target.z += player->bIsDucking ? -0.25f : 0.5f;
+	// on foot you can get behind a parked car
+	bool cover = !FindPlayerVehicle();
 	bool shooting = player->m_nPedState == PED_ATTACK && !player->GetWeapon()->IsTypeMelee();
 
 	CPedPool *peds = CPools::GetPedPool();
@@ -118,7 +125,9 @@ AnyoneSeesPlayer(CPlayerPed *player, int disguise)
 		CVector diff = target - eyes;
 		float dist = diff.Magnitude();
 
-		if (dist < touchRange[disguise])
+		CEntity *own = inCar ? cop->m_pMyVehicle : nil;
+		// right next to him, whichever way he looks, but not through a wall
+		if (dist < touchRange[disguise] && Clear(eyes, target, own, cover))
 			return true;
 		if (shooting && dist < COPSIGHT_SHOT_RANGE) // heard it
 			return true;
@@ -127,7 +136,7 @@ AnyoneSeesPlayer(CPlayerPed *player, int disguise)
 		// on foot they cannot see behind themselves, in a car they use the mirrors
 		if (!inCar && DotProduct2D(diff, cop->GetForward()) < -0.2f * dist)
 			continue;
-		if (Clear(eyes, target))
+		if (Clear(eyes, target, own, cover))
 			return true;
 	}
 
@@ -137,7 +146,7 @@ AnyoneSeesPlayer(CPlayerPed *player, int disguise)
 		if (!heli || heli->m_heliType == HELI_TYPE_CATALINA || heli->m_heliStatus == HELI_STATUS_SHOT_DOWN
 			|| heli->m_heliStatus == HELI_STATUS_FLY_AWAY)
 			continue;
-		if ((target - heli->GetPosition()).Magnitude2D() < COPSIGHT_HELI_RANGE && Clear(heli->GetPosition(), target))
+		if ((target - heli->GetPosition()).Magnitude2D() < COPSIGHT_HELI_RANGE && Clear(heli->GetPosition(), target, heli, cover))
 			return true;
 	}
 
@@ -185,6 +194,14 @@ Update(void)
 		lastSeenTime = now;
 		wanted = CurrentLook(player);
 		disguise = DISGUISE_NONE;
+	}
+
+	// hid well enough: up to three stars go at once. More need a new look and car.
+	if (level <= 3 && now - lastSeenTime >= COPSIGHT_HIDE_MS && !CTheScripts::IsPlayerOnAMission()) {
+		player->SetWantedLevel(0);
+		active = false;
+		lastLevel = 0;
+		return;
 	}
 
 	// nobody is looking for this person: one star less every now and then.
@@ -674,7 +691,9 @@ CCopPed::CopAI(void)
 			if (m_attackTimer >= CTimer::GetTimeInMilliseconds()) {
 				if (m_nPedState != PED_ATTACK && m_nPedState != PED_FIGHT && !m_bZoneDisabled) {
 					CVector targetDist = playerOrHisVeh->GetPosition() - GetPosition();
-					if (m_fDistanceToTarget > 30.0f) {
+					if (m_nRoadblockVeh && m_fDistanceToTarget > 55.0f && SmartAI::RoadblockDistance() > 0.0f) {
+						// you are not there yet, stay at the block
+					} else if (m_fDistanceToTarget > 30.0f) {
 						if (bIsDucking)
 							ClearDuck();
 
@@ -740,7 +759,8 @@ CCopPed::CopAI(void)
 				if (m_bIsInPursuit)
 					ClearPursuit();
 
-				if (IsPedInControl()) {
+				// (an officer at a traffic stop or after a thief is not done yet)
+				if (IsPedInControl() && !SmartAI::BusyOnFoot(this)) {
 					// Entering the vehicle
 					if (m_pMyVehicle && !bInVehicle) {
 						if (m_pMyVehicle->IsLawEnforcementVehicle()) {
@@ -921,7 +941,9 @@ CCopPed::ProcessControl(void)
 		} */
 	} else if (InVehicle()) {
 		if (m_pMyVehicle->pDriver == this && m_pMyVehicle->AutoPilot.m_nCarMission == MISSION_NONE &&
-			CanPedDriveOff() && m_pMyVehicle->VehicleCreatedBy != MISSION_VEHICLE) {
+			CanPedDriveOff() && m_pMyVehicle->VehicleCreatedBy != MISSION_VEHICLE
+			// stopped to get out: don't drive on under his feet
+			&& m_objective != OBJECTIVE_LEAVE_CAR && !SmartAI::BusyOnFoot(this)) {
 
 			CCarCtrl::JoinCarWithRoadSystem(m_pMyVehicle);
 			m_pMyVehicle->AutoPilot.m_nCarMission = MISSION_CRUISE;
@@ -952,7 +974,7 @@ CCopPed::ProcessControl(void)
 
 				if (!bDuckAndCover && Seek()) {
 					CVehicle *playerVeh = FindPlayerVehicle();
-					if (CopSight::IsLost()) {
+					if (CopSight::IsLost() || SmartAI::BusyOnFoot(this)) {
 						SetMoveState(PEDMOVE_STILL);
 					} else if (!playerVeh && player && player->EnteringCar()) {
 						SetArrestPlayer(player);

@@ -35,9 +35,21 @@
 #include "Text.h"
 #include "Wanted.h"
 #include "Weather.h"
+#include "WaterLevel.h"
 #include "World.h"
 #include "Zones.h"
 #include "PedPlacement.h"
+#include "ColModel.h"
+#include "FileLoader.h"
+#include "FileMgr.h"
+#include "TxdStore.h"
+#include "Accident.h"
+#include "EventList.h"
+#include "Particle.h"
+#include "SpecialFX.h"
+#include "VehicleModelInfo.h"
+#include "Weapon.h"
+#include "WeaponInfo.h"
 
 namespace SmartAI
 {
@@ -59,11 +71,21 @@ bool CrewLog = false;
 bool SmartRoadblocks = true;
 bool WantedDescription = true;
 bool Hurricane = true;
+bool Accidents = true;
+bool Towing = true;
+bool SmartDriving = true;
+bool SmartWalking = true;
+bool Breakdowns = true;
+bool TrafficStops = true;
+bool TaxiPickups = true;
 int32 CrewKey = 'G';
 
 // in SmartWorld.inl
 static void UpdateWorld(uint32 now, bool tick);
 static void ResetWorld(void);
+static bool InQueue(CPed *ped);
+static bool InBeach(CPed *ped);
+static bool InRoadside(CPed *ped);
 static void CrewOnDamage(CPed *victim, CPed *attacker);
 static void DismissCrew(void);
 
@@ -1041,6 +1063,14 @@ Update(void)
 		// the order here is the priority
 		if (UpdateWounded(ped, b) || IsWitness(ped))
 			continue;
+		// on the beach the game's own reactions are enough
+		if (InBeach(ped) || InRoadside(ped))
+			continue;
+		// people in a queue only react to danger
+		if (InQueue(ped)) {
+			UpdatePanic(ped, b, now);
+			continue;
+		}
 		UpdateBackup(ped, b, now);
 		UpdateTurf(ped, b, now);
 		UpdatePanic(ped, b, now);

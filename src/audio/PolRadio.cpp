@@ -14,6 +14,7 @@
 #include "Zones.h"
 #include "sampman.h"
 #include "Wanted.h"
+#include "CopPed.h"
 
 struct tPoliceRadioZone {
 	char m_aName[8];
@@ -156,7 +157,8 @@ cAudioManager::ServicePoliceRadio()
 #endif
 					else {
 						nLastSeen = m_anRandomTable[1] % 1000 + 2000;
-						SetupSuspectLastSeenReport();
+						if (!CopSight::IsLost()) // they cannot describe what they do not see
+							SetupSuspectLastSeenReport();
 					}
 				}
 			}

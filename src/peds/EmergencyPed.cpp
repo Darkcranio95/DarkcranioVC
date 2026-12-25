@@ -8,6 +8,7 @@
 #include "General.h"
 #include "CarCtrl.h"
 #include "Accident.h"
+#include "SmartAI.h"
 
 CEmergencyPed::CEmergencyPed(uint32 type) : CPed(type)
 {
@@ -287,7 +288,7 @@ CEmergencyPed::MedicAI(void)
 					} else if (distToEmergency < 4.5f) {
 						bIsRunning = false;
 						SetMoveState(PEDMOVE_WALK);
-						if (distToEmergency < 1.0f
+						if (distToEmergency < SmartAI::MedicReach(this)
 							|| distToEmergency < 4.5f && m_pAttendedAccident->m_nMedicsPerformingCPR) {
 							m_nEmergencyPedState = EMERGENCY_PED_START_CPR;
 						}

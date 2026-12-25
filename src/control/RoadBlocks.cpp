@@ -99,7 +99,8 @@ CRoadBlocks::GenerateRoadBlockCopsForCar(CVehicle* pVehicle, int32 roadBlockType
 		pCopPed->m_nRoadblockVeh = pVehicle;
 		pCopPed->m_nRoadblockVeh->RegisterReference((CEntity**)&pCopPed->m_nRoadblockVeh);
 		pCopPed->bCrouchWhenShooting = roadBlockType == 2 ? false : true;
-		if (pEntityToAttack) {
+		// one set up far ahead waits until you are in range
+		if (pEntityToAttack && (pEntityToAttack->GetPosition() - pCopPed->GetPosition()).MagnitudeSqr() < sq(55.0f)) {
 			pCopPed->SetWeaponLockOnTarget(pEntityToAttack);
 			pCopPed->SetAttack(pEntityToAttack);
 		}
@@ -123,15 +124,17 @@ CRoadBlocks::GenerateRoadBlocks(void)
 	uint32 frame = CTimer::GetFrameCounter() & 0xF;
 	int16 nRoadblockNode = (int16)(NUMROADBLOCKS * frame) / 16;
 	const int16 maxRoadBlocks = (int16)(NUMROADBLOCKS * (frame + 1)) / 16;
+	// far enough that you see it coming, never right in front of you
+	const float range = Max(ROADBLOCKDIST, SmartAI::RoadblockDistance());
 	for (; nRoadblockNode < Min(NumRoadBlocks, maxRoadBlocks); nRoadblockNode++) {
 		int16 node = RoadBlockNodes[nRoadblockNode];
 		CVector2D vecDistance = FindPlayerCoors() - ThePaths.m_pathNodes[node].GetPosition();
-		if (vecDistance.x > -ROADBLOCKDIST && vecDistance.x < ROADBLOCKDIST &&
-			vecDistance.y > -ROADBLOCKDIST && vecDistance.y < ROADBLOCKDIST &&
-			vecDistance.Magnitude() < ROADBLOCKDIST) {
+		if (vecDistance.x > -range && vecDistance.x < range &&
+			vecDistance.y > -range && vecDistance.y < range &&
+			vecDistance.Magnitude() < range) {
 			if (!InOrOut[nRoadblockNode]) {
 				InOrOut[nRoadblockNode] = true;
-				if (FindPlayerVehicle() && (CGeneral::GetRandomNumber() & 0x7F) < SmartAI::RoadblockChance(node, FindPlayerPed()->m_pWanted->m_RoadblockDensity)) {
+				if (FindPlayerVehicle() && vecDistance.Magnitude() > SmartAI::RoadblockNearest() && (CGeneral::GetRandomNumber() & 0x7F) < SmartAI::RoadblockChance(node, FindPlayerPed()->m_pWanted->m_RoadblockDensity)) {
 					bool gap = SmartAI::RoadblockGap();
 					SmartAI::RoadblockPlaced();
 					CCarPathLink* pLink1 = &ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[ThePaths.m_pathNodes[node].firstLink]];
@@ -267,7 +270,8 @@ CRoadBlocks::CreateRoadBlockBetween2Points(CVector point1, CVector point2, bool 
 				CWorld::Add(pVehicle);
 				pVehicle->bCreateRoadBlockPeds = true;
 				pVehicle->m_nRoadblockType = DotProduct(pVehicle->GetRight(), pVehicle->GetPosition() - FindPlayerCoors()) >= 0.0f;
-				pVehicle->m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + 7000;
+				// it is set up long before you get there
+				pVehicle->m_nSetPieceExtendedRangeTime = CTimer::GetTimeInMilliseconds() + (gap ? 60000 : 7000);
 			}
 			else {
 				delete pVehicle;

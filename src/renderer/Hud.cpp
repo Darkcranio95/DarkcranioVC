@@ -16,6 +16,7 @@
 #include "Radar.h"
 #include "Replay.h"
 #include "Wanted.h"
+#include "CopPed.h"
 #include "Sprite.h"
 #include "Sprite2d.h"
 #include "Text.h"
@@ -662,7 +663,9 @@ if (DrawCrossHairPC && TheCamera.Cams[TheCamera.ActiveCam].Using3rdPersonMouseCa
 				if (FrontEndMenuManager.m_PrefsShowHud) {
 					if (playerPed->m_pWanted->GetWantedLevel() > i
 						&& (CTimer::GetTimeInMilliseconds() > playerPed->m_pWanted->m_nLastWantedLevelChange
-							+ 2000 || FRAMECOUNTER & 4)) {
+							+ 2000 || FRAMECOUNTER & 4)
+						// blinking: the police have lost you
+						&& !(CopSight::IsLost() && CTimer::GetTimeInMilliseconds() / 400 % 2)) {
 
 						WANTED_COLOR.a = alpha;
 						CFont::SetColor(WANTED_COLOR);
@@ -673,7 +676,7 @@ if (DrawCrossHairPC && TheCamera.Cams[TheCamera.ActiveCam].Using3rdPersonMouseCa
 						CFont::SetColor(WANTED_COLOR_FLASH);
 						CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(110.0f + 23.0f * i), SCREEN_SCALE_Y(87.0f), sPrintIcon);
 
-					} else if (playerPed->m_pWanted->GetWantedLevel() <= i) {
+					} else if (playerPed->m_pWanted->GetWantedLevel() <= i || CopSight::IsLost()) {
 						NOTWANTED_COLOR.a = alpha;
 						CFont::SetColor(NOTWANTED_COLOR);
 						CFont::PrintString(SCREEN_SCALE_FROM_RIGHT(110.0f + 23.0f * i), SCREEN_SCALE_Y(87.0f), sPrintIcon);

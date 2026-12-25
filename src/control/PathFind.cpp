@@ -510,6 +510,7 @@ CPathFind::PreparePathData(void)
 
 		CountFloodFillGroups(PATH_CAR);
 		CountFloodFillGroups(PATH_PED);
+		MarkRoadCrossings();
 
 		delete[] InfoForTileCars;
 		InfoForTileCars = nil;
@@ -527,6 +528,42 @@ CPathFind::PreparePathData(void)
 }
 
 /* String together connected nodes in a list by a flood fill algorithm */
+// The map data marks less than half of the places where people cross a road, find the others
+void
+CPathFind::MarkRoadCrossings(void)
+{
+	#define SIDE(ax, ay, bx, by, cx, cy) (((bx) - (ax))*((cy) - (ay)) - ((by) - (ay))*((cx) - (ax)))
+	for(int car = 0; car < m_numCarPathNodes; car++){
+		CPathNode &c1 = m_pathNodes[car];
+		if(c1.bWaterPath)
+			continue;
+		for(int j = 0; j < c1.numLinks; j++){
+			int other = ConnectedNode(c1.firstLink + j);
+			if(other < car)
+				continue;
+			CPathNode &c2 = m_pathNodes[other];
+			float ax = c1.GetX(), ay = c1.GetY(), bx = c2.GetX(), by = c2.GetY();
+			float x = (ax + bx)*0.5f, y = (ay + by)*0.5f, z = (c1.GetZ() + c2.GetZ())*0.5f;
+			float range = 60.0f + Max(Abs(ax - bx), Abs(ay - by))*0.5f;
+			for(int ped = m_numCarPathNodes; ped < m_numPathNodes; ped++){
+				CPathNode &p1 = m_pathNodes[ped];
+				float px = p1.GetX(), py = p1.GetY();
+				if(Abs(px - x) > range || Abs(py - y) > range || Abs(p1.GetZ() - z) > 5.0f)
+					continue;
+				for(int k = 0; k < p1.numLinks; k++){
+					CPathNode &p2 = m_pathNodes[ConnectedNode(p1.firstLink + k)];
+					float qx = p2.GetX(), qy = p2.GetY();
+					if(Abs(p2.GetZ() - z) < 5.0f &&
+					   SIDE(px, py, qx, qy, ax, ay)*SIDE(px, py, qx, qy, bx, by) < 0.0f &&
+					   SIDE(ax, ay, bx, by, px, py)*SIDE(ax, ay, bx, by, qx, qy) < 0.0f)
+						m_connections[p1.firstLink + k] |= 0x8000;
+				}
+			}
+		}
+	}
+	#undef SIDE
+}
+
 void
 CPathFind::CountFloodFillGroups(uint8 type)
 {
@@ -781,7 +818,7 @@ CPathFind::PreparePathDataForType(uint8 type, CTempNode *tempnodes, CPathInfoFor
 			dist = (m_pathNodes[i].GetPosition() - m_pathNodes[ConnectedNode(m_numConnections)].GetPosition()).Magnitude();
 			m_distances[m_numConnections] = Min(dist, 255);
 			if(tempnodes[j].isCross)
-				m_connections[j] |= 0x8000;	// crosses road flag
+				m_connections[m_numConnections] |= 0x8000;	// crosses road flag. It used to go to [j], another path
 
 			if(type == PATH_CAR){
 				// IMPROVE: use a goto here

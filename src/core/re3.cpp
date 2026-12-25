@@ -669,6 +669,13 @@ bool LoadINISettings()
 	ReadIniIfExists("SmartAI", "SmartRoadblocks", &SmartAI::SmartRoadblocks);
 	ReadIniIfExists("SmartAI", "WantedDescription", &SmartAI::WantedDescription);
 	ReadIniIfExists("SmartAI", "Hurricane", &SmartAI::Hurricane);
+	ReadIniIfExists("SmartAI", "Accidents", &SmartAI::Accidents);
+	ReadIniIfExists("SmartAI", "Towing", &SmartAI::Towing);
+	ReadIniIfExists("SmartAI", "SmartDriving", &SmartAI::SmartDriving);
+	ReadIniIfExists("SmartAI", "SmartWalking", &SmartAI::SmartWalking);
+	ReadIniIfExists("SmartAI", "Breakdowns", &SmartAI::Breakdowns);
+	ReadIniIfExists("SmartAI", "TrafficStops", &SmartAI::TrafficStops);
+	ReadIniIfExists("SmartAI", "TaxiPickups", &SmartAI::TaxiPickups);
 	ReadIniIfExists("SmartAI", "CrewKey", &SmartAI::CrewKey);
 	if (SmartAI::CrewKey < '0' || SmartAI::CrewKey > 'Z')
 		SmartAI::CrewKey = 'G';
@@ -852,6 +859,13 @@ void SaveINISettings()
 	StoreIni("SmartAI", "SmartRoadblocks", SmartAI::SmartRoadblocks);
 	StoreIni("SmartAI", "WantedDescription", SmartAI::WantedDescription);
 	StoreIni("SmartAI", "Hurricane", SmartAI::Hurricane);
+	StoreIni("SmartAI", "Accidents", SmartAI::Accidents);
+	StoreIni("SmartAI", "Towing", SmartAI::Towing);
+	StoreIni("SmartAI", "SmartDriving", SmartAI::SmartDriving);
+	StoreIni("SmartAI", "SmartWalking", SmartAI::SmartWalking);
+	StoreIni("SmartAI", "Breakdowns", SmartAI::Breakdowns);
+	StoreIni("SmartAI", "TrafficStops", SmartAI::TrafficStops);
+	StoreIni("SmartAI", "TaxiPickups", SmartAI::TaxiPickups);
 	StoreIni("SmartAI", "CrewKey", SmartAI::CrewKey);
 #endif
 #ifdef FIRING_AND_AIMING
@@ -1193,6 +1207,41 @@ DebugMenuPopulate(void)
 		carCol1 = DebugMenuAddVar("Spawn", "First colour", &dummy, nil, 1, 0, 255, nil);
 		carCol2 = DebugMenuAddVar("Spawn", "Second colour", &dummy, nil, 1, 0, 255, nil);
 		DebugMenuAddCmd("Spawn", "Crew member (free, max 8)", SmartAI::SpawnCrewMan);
+		DebugMenuAddCmd("Spawn", "Car accident (out of view)", SmartAI::StageAccident);
+		DebugMenuAddCmd("Spawn", "Car check (writes carcheck.txt)", SmartAI::CarCheck);
+		DebugMenuAddCmd("Spawn", "Smart driving on/off", SmartAI::ToggleDriving);
+		DebugMenuAddCmd("Spawn", "Smart walking on/off", SmartAI::ToggleWalking);
+		DebugMenuAddCmd("Spawn", "Tow my last car", SmartAI::TowMyCar);
+		DebugMenuAddCmd("Spawn", "Tow check (empty car near you)", SmartAI::TowCheck);
+		DebugMenuAddCmd("Spawn", "Breakdown (nearby car)", SmartAI::BreakdownNow);
+		DebugMenuAddCmd("Spawn", "Traffic stop (nearby car)", SmartAI::TrafficStopNow);
+		DebugMenuAddCmd("Spawn", "Taxi pickup (nearby)", SmartAI::TaxiNow);
+
+		// places for later features: pick the type, stand there facing the right way, save
+		static int8 spotType;
+		static const char *spotTypes[] = { "club queue", "beach", "workers", "street crowd", "other" };
+		DebugMenuEntry *spot = DebugMenuAddVar("Debug", "Spot type", &spotType, nil, 1, 0, 4, spotTypes);
+		DebugMenuEntrySetWrap(spot, true);
+		DebugMenuAddCmd("Debug", "Save spot to spots.txt", [](){
+			CPlayerPed *player = FindPlayerPed();
+			if (!player)
+				return;
+			CVector pos = FindPlayerCoors();
+			CZone *zone = CTheZones::FindSmallestNavigationZoneForPosition(&pos, false, true);
+			FILE *f = fopen("spots.txt", "a");
+			static wchar text[96];
+			char line[96];
+			if (f) {
+				fprintf(f, "%s, %.1f %.1f %.1f, heading %.0f, %02d:%02d, zone %.8s\n", spotTypes[spotType],
+					pos.x, pos.y, pos.z, RADTODEG(player->m_fRotationCur), CClock::GetHours(), CClock::GetMinutes(),
+					zone ? zone->name : "none");
+				fclose(f);
+				sprintf(line, "Saved %s at %.0f %.0f", spotTypes[spotType], pos.x, pos.y);
+			} else
+				sprintf(line, "Could not write spots.txt");
+			AsciiToUnicode(line, text);
+			CHud::SetHelpMessage(text, true);
+		});
 		DebugMenuAddCmd("Spawn", "Spawn Stinger", [](){ SpawnCar(MI_STINGER); });
 		DebugMenuAddCmd("Spawn", "Spawn Infernus", [](){ SpawnCar(MI_INFERNUS); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });

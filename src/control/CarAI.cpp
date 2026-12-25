@@ -76,10 +76,14 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 			if (searching)
 				BackToCruisingIfNoWantedLevel(pVehicle);
 		} else if (CopSight::IsLost()) {
-			if (chasing || searching) {
-				CVector spot = CopSight::SearchPoint(pVehicle->m_randomSeed);
+			CVector spot = CopSight::SearchPoint(pVehicle->m_randomSeed);
+			// arrived earlier, or only just joined: send it to where they are looking now
+			bool waiting = (mission == MISSION_NONE || mission == MISSION_CRUISE)
+				&& pVehicle->pDriver->m_nPedState == PED_DRIVING && pVehicle->pDriver->m_objective != OBJECTIVE_LEAVE_CAR
+				&& (spot - pVehicle->GetPosition()).MagnitudeSqr2D() > sq(12.0f);
+			if (chasing || searching || waiting) {
 				// plan a new route when the spot changes or the old one ran out
-				if (chasing || (pVehicle->AutoPilot.m_vecDestinationCoors - spot).MagnitudeSqr2D() > sq(1.0f)) {
+				if (chasing || waiting || (pVehicle->AutoPilot.m_vecDestinationCoors - spot).MagnitudeSqr2D() > sq(1.0f)) {
 					pVehicle->SetStatus(STATUS_PHYSICS);
 					pVehicle->AutoPilot.m_nCarMission =
 						CCarCtrl::JoinCarWithRoadSystemGotoCoors(pVehicle, spot, false) ?
@@ -398,7 +402,9 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 			break;
 		}
 		default:
-			if (pVehicle->bIsLawEnforcer && FindPlayerPed()->m_pWanted->GetWantedLevel() > 0 && !CCullZones::NoPolice()){
+			// nobody who lost him heads for where he really is
+			if (pVehicle->bIsLawEnforcer && FindPlayerPed()->m_pWanted->GetWantedLevel() > 0 && !CCullZones::NoPolice()
+				&& !CopSight::IsLost()){
 				if (ABS(FindPlayerCoors().x - pVehicle->GetPosition().x) > 10.0f ||
 				  ABS(FindPlayerCoors().y - pVehicle->GetPosition().y) > 10.0f){
 					pVehicle->AutoPilot.m_nCruiseSpeed = FindPoliceCarSpeedForWantedLevel(pVehicle);

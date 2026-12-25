@@ -915,7 +915,7 @@ CCarCtrl::RemoveDistantCars()
 			continue;
 		PossiblyRemoveVehicle(pVehicle);
 		if (pVehicle->bCreateRoadBlockPeds){
-			if ((pVehicle->GetPosition() - FindPlayerCentreOfWorld(CWorld::PlayerInFocus)).Magnitude2D() < DISTANCE_TO_SPAWN_ROADBLOCK_PEDS) {
+			if ((pVehicle->GetPosition() - FindPlayerCentreOfWorld(CWorld::PlayerInFocus)).Magnitude2D() < Max(DISTANCE_TO_SPAWN_ROADBLOCK_PEDS, SmartAI::RoadblockCopDistance())) {
 				CRoadBlocks::GenerateRoadBlockCopsForCar(pVehicle, pVehicle->m_nRoadblockType);
 				pVehicle->bCreateRoadBlockPeds = false;
 			}
@@ -953,6 +953,25 @@ CCarCtrl::RemoveCarsIfThePoolGetsFull(void)
 	}
 }
 
+// Traffic standing about is cleared away behind your back, to break up jams.
+#define STUCK_TIME 60000     // standing this long (was 5 s)
+#define STUCK_DISTANCE 80.0f // and this far from you (was 22 m)
+#define SEEN_TIME 30000      // and not on screen for this long, so it's still there when you turn back
+
+static bool
+SeenLately(CVehicle* pVehicle)
+{
+	static struct { int32 car; uint32 at; } seen[NUMVEHICLES];
+	int32 car = CPools::GetVehiclePool()->GetIndex(pVehicle);
+	int slot = (car >> 8) % NUMVEHICLES;
+	if (pVehicle->GetIsOnScreen()){
+		seen[slot].car = car;
+		seen[slot].at = CTimer::GetTimeInMilliseconds();
+		return true;
+	}
+	return seen[slot].car == car && CTimer::GetTimeInMilliseconds() - seen[slot].at < SEEN_TIME;
+}
+
 void
 CCarCtrl::PossiblyRemoveVehicle(CVehicle* pVehicle)
 {
@@ -961,6 +980,7 @@ CCarCtrl::PossiblyRemoveVehicle(CVehicle* pVehicle)
 		return;
 #endif
 	CVector vecPlayerPos = FindPlayerCentreOfWorld(CWorld::PlayerInFocus);
+	bool bSeenLately = SeenLately(pVehicle); // every frame, so that it's noted
 	/* BUG: this variable is initialized only in if-block below but can be used outside of it. */
 	if (!IsThisVehicleInteresting(pVehicle) && !pVehicle->bIsLocked &&
 		pVehicle->CanBeDeleted() && !CCranes::IsThisCarBeingTargettedByAnyCrane(pVehicle)){
@@ -1006,9 +1026,10 @@ CCarCtrl::PossiblyRemoveVehicle(CVehicle* pVehicle)
 	}
 	if ((pVehicle->GetStatus() == STATUS_SIMPLE || pVehicle->GetStatus() == STATUS_PHYSICS &&
 		(pVehicle->AutoPilot.m_nDrivingStyle == DRIVINGSTYLE_STOP_FOR_CARS || pVehicle->AutoPilot.m_nDrivingStyle == DRIVINGSTYLE_STOP_FOR_CARS_IGNORE_LIGHTS)) &&
-		CTimer::GetTimeInMilliseconds() - pVehicle->AutoPilot.m_nTimeToStartMission > 5000 &&
-		!pVehicle->GetIsOnScreen() &&
-		(pVehicle->GetPosition() - vecPlayerPos).Magnitude2D() > 22.0f &&
+		(CTimer::GetTimeInMilliseconds() - pVehicle->AutoPilot.m_nTimeToStartMission > STUCK_TIME &&
+		 (pVehicle->GetPosition() - vecPlayerPos).Magnitude2D() > STUCK_DISTANCE || SmartAI::Hopeless(pVehicle)) &&
+		!bSeenLately &&
+		(pVehicle->GetPosition() - vecPlayerPos).Magnitude2D() > 25.0f &&
 		!IsThisVehicleInteresting(pVehicle) &&
 		!pVehicle->bIsLocked &&
 		pVehicle->CanBeDeleted() &&
@@ -1145,6 +1166,7 @@ CCarCtrl::FindMaximumSpeedForThisCarInTraffic(CVehicle* pVehicle)
 		}
 	}
 	pVehicle->bWarnedPeds = true;
+	maxSpeed = SmartAI::JunctionSpeed(pVehicle, maxSpeed);
 	if (pVehicle->AutoPilot.m_nDrivingStyle == DRIVINGSTYLE_STOP_FOR_CARS || pVehicle->AutoPilot.m_nDrivingStyle == DRIVINGSTYLE_STOP_FOR_CARS_IGNORE_LIGHTS)
 		return maxSpeed;
 	return (maxSpeed + pVehicle->AutoPilot.GetCruiseSpeed()) / 2;
@@ -1303,7 +1325,8 @@ void CCarCtrl::SlowCarDownForPedsSectorList(CPtrList& lst, CVehicle* pVehicle, f
 				pVehicle->AutoPilot.m_bSlowedDownBecauseOfPeds = true;
 				if (distanceUntilHit < 2.0f){
 					pVehicle->AutoPilot.m_nTempAction = TEMPACT_WAIT;
-					pVehicle->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + 3000;
+					// as long as he stands there, not three seconds more
+					pVehicle->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + (SmartAI::SmartDriving ? 300 : 3000);
 				}
 			}
 		}
@@ -1349,6 +1372,8 @@ void CCarCtrl::SlowCarDownForOtherCar(CEntity* pOtherEntity, CVehicle* pVehicle,
 	float proximityA = TestCollisionBetween2MovingRects(pOtherVehicle, pVehicle, projectionX, projectionY, &forwardA, &forwardB, 0);
 	float proximityB = TestCollisionBetween2MovingRects(pVehicle, pOtherVehicle, -projectionX, -projectionY, &forwardB, &forwardA, 1);
 	float minProximity = Min(proximityA, proximityB);
+	if (minProximity >= 0.0f && minProximity < 1.5f && SmartAI::GoesFirst(pVehicle, pOtherVehicle))
+		return;
 	if (minProximity >= 0.0f && minProximity < 1.5f){
 		minProximity = Max(0.0f, (minProximity - 0.2f) / 1.3f);
 		pVehicle->AutoPilot.m_bSlowedDownBecauseOfCars = true;
@@ -1358,7 +1383,7 @@ void CCarCtrl::SlowCarDownForOtherCar(CEntity* pOtherEntity, CVehicle* pVehicle,
 	  CTimer::GetTimeInMilliseconds() - pVehicle->AutoPilot.m_nTimeToStartMission > 15000 &&
 	  CTimer::GetTimeInMilliseconds() - pOtherVehicle->AutoPilot.m_nTimeToStartMission > 15000){
 		/* If cars are standing for 15 seconds, annoy one of them and make avoid cars. */
-		if (pOtherEntity != FindPlayerVehicle() &&
+		if (pOtherEntity != FindPlayerVehicle() && !SmartAI::SmartDriving &&
 		  DotProduct2D(pVehicle->GetForward(), pOtherVehicle->GetForward()) < -0.5f &&
 		  pVehicle < pOtherVehicle){ /* that comparasion though... */
 			*pSpeed = Max(curSpeed / 5, *pSpeed);
@@ -1497,6 +1522,9 @@ float CCarCtrl::TestCollisionBetween2MovingRects(CVehicle* pVehicleA, CVehicle* 
 
 float CCarCtrl::FindAngleToWeaveThroughTraffic(CVehicle* pVehicle, CPhysical* pTarget, float angleToTarget, float angleForward)
 {
+	float angleRound;
+	if (SmartAI::PilotSteer(pVehicle, angleToTarget, angleRound))
+		return angleRound;
 	float distanceToTest = Min(2.0f, pVehicle->GetMoveSpeed().Magnitude2D() / 0.4f + 1.0f) * 12.0f;
 	float left = pVehicle->GetPosition().x - distanceToTest;
 	float right = pVehicle->GetPosition().x + distanceToTest;
@@ -1850,21 +1878,25 @@ void CCarCtrl::PickNextNodeRandomly(CVehicle* pVehicle)
 	}
 	if (attempt >= ATTEMPTS_TO_FIND_NEXT_NODE) {
 		/* If we failed again, remove no U-turn limitation and remove randomness */
-		for (nextLink = 0; nextLink < totalLinks; nextLink++) {
-			pVehicle->AutoPilot.m_nNextRouteNode = ThePaths.ConnectedNode(nextLink + pCurPathNode->firstLink);
+		/* The original left the loop with an index that belongs to some other road (it was set to 1000), */
+		/* which sent the vehicle to a random place on the map. */
+		int16 foundLink = -1, backLink = 0;
+		for (nextLink = 0; nextLink < totalLinks && foundLink < 0; nextLink++) {
+			int32 node = ThePaths.ConnectedNode(nextLink + pCurPathNode->firstLink);
+			if (node == prevNode)
+				backLink = nextLink;
 			pNextLink = &ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[nextLink + pCurPathNode->firstLink]];
 			goingAgainstOneWayRoad = pNextLink->pathNodeIndex == curNode ? pNextLink->numRightLanes == 0 : pNextLink->numLeftLanes == 0;
-			if (!goingAgainstOneWayRoad) {
-				pNextPathNode = &ThePaths.m_pathNodes[pVehicle->AutoPilot.m_nNextRouteNode];
+			if (!goingAgainstOneWayRoad && node != prevNode) {
+				pNextPathNode = &ThePaths.m_pathNodes[node];
 				if ((!pNextPathNode->bDisabled || pPrevPathNode->bDisabled) &&
 					(!pNextPathNode->bBetweenLevels || pPrevPathNode->bBetweenLevels || !pVehicle->AutoPilot.m_bStayInCurrentLevel))
-					/* Nice way to exit loop but this will fail because this is used for indexing! */
-					nextLink = 1000;
+					foundLink = nextLink;
 			}
 		}
-		if (nextLink < 999)
-			/* If everything else failed, turn vehicle around */
-			pVehicle->AutoPilot.m_nNextRouteNode = prevNode;
+		/* If everything else failed, turn vehicle around */
+		nextLink = foundLink >= 0 ? foundLink : backLink;
+		pVehicle->AutoPilot.m_nNextRouteNode = ThePaths.ConnectedNode(nextLink + pCurPathNode->firstLink);
 	}
 	pNextPathNode = &ThePaths.m_pathNodes[pVehicle->AutoPilot.m_nNextRouteNode];
 	pNextLink = &ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[nextLink + pCurPathNode->firstLink]];
@@ -2320,6 +2352,7 @@ void CCarCtrl::SteerAICarWithPhysics(CVehicle* pVehicle)
 	float accel;
 	float brake;
 	bool handbrake;
+	SmartAI::PilotTakesOver(pVehicle);
 	switch (pVehicle->AutoPilot.m_nTempAction){
 	case TEMPACT_WAIT:
 		swerve = 0.0f;
@@ -2407,6 +2440,7 @@ void CCarCtrl::SteerAICarWithPhysics(CVehicle* pVehicle)
 		break;
 	default:
 		SteerAICarWithPhysics_OnlyMission(pVehicle, &swerve, &accel, &brake, &handbrake);
+		SmartAI::PilotPedals(pVehicle, accel, brake, handbrake);
 		break;
 	}
 	pVehicle->m_fSteerAngle = swerve;
@@ -2417,6 +2451,15 @@ void CCarCtrl::SteerAICarWithPhysics(CVehicle* pVehicle)
 
 void CCarCtrl::SteerAICarWithPhysics_OnlyMission(CVehicle* pVehicle, float* pSwerve, float* pAccel, float* pBrake, bool* pHandbrake)
 {
+	CVector spot;
+	float fast;
+	if (SmartAI::ChaseSpot(pVehicle, spot, fast)) {
+		int8 cruise = pVehicle->AutoPilot.m_nCruiseSpeed;
+		pVehicle->AutoPilot.m_nCruiseSpeed = Min((int)cruise, Max(4, (int)fast));
+		SteerAICarWithPhysicsHeadingForTarget(pVehicle, nil, spot.x, spot.y, pSwerve, pAccel, pBrake, pHandbrake);
+		pVehicle->AutoPilot.m_nCruiseSpeed = cruise;
+		return;
+	}
 	switch (pVehicle->AutoPilot.m_nCarMission) {
 	case MISSION_NONE:
 		*pSwerve = 0.0f;
@@ -3171,7 +3214,9 @@ void CCarCtrl::FindLinksToGoWithTheseNodes(CVehicle* pVehicle)
 				closestLink = curLink;
 			}
 		}
-		curConnection = ThePaths.m_carPathConnections[closestLink + pCurNode->firstLink];
+		/* The original forgot this, so the direction below came from another road: wrong side of the street */
+		curLink = Max(0, closestLink);
+		curConnection = ThePaths.m_carPathConnections[curLink + pCurNode->firstLink];
 	}
 	pVehicle->AutoPilot.m_nCurrentPathNodeInfo = curConnection;
 	pVehicle->AutoPilot.m_nCurrentDirection = (ThePaths.ConnectedNode(curLink + pCurNode->firstLink) >= pVehicle->AutoPilot.m_nCurrentRouteNode) ? 1 : -1;
@@ -3187,7 +3232,7 @@ void CCarCtrl::GenerateEmergencyServicesCar(void)
 		NumLawEnforcerCars + NumRandomCars > MaxNumberOfCarsInUse)
 		return;
 	if (NumAmbulancesOnDuty == 0){
-		if (gAccidentManager.CountActiveAccidents() < 2){
+		if (gAccidentManager.CountActiveAccidents() < (SmartAI::AmbulanceForOne() ? 1 : 2)){
 			if (CStreaming::HasModelLoaded(MI_AMBULAN))
 				CStreaming::SetModelIsDeletable(MI_MEDIC);
 		}else{

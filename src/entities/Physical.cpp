@@ -20,6 +20,7 @@
 #include "Bike.h"
 #include "Pickups.h"
 #include "Physical.h"
+#include "SmartAI.h"
 
 #ifdef WALLCLIMB_CHEAT
 bool gGravityCheat;
@@ -1402,7 +1403,7 @@ CPhysical::ProcessShiftSectorList(CPtrList *lists)
 
 			if(B == A ||
 			   B->m_scanCode == CWorld::GetCurrentScanCode() ||
-			   !B->bUsesCollision ||
+			   !B->bUsesCollision || SmartAI::Ghost(A, B) ||
 			   (A->bHasHitWall && !canshift) ||
 			   !B->GetIsTouching(center, radius))
 				continue;
@@ -1563,7 +1564,7 @@ CPhysical::ProcessCollisionSectorList_SimpleCar(CPtrList *lists)
 			if(B != A &&
 			   !(B->IsObject() && ((CObject*)B)->bIsStreetLight && B->GetUp().z < 0.66f) &&
 			   B->m_scanCode != CWorld::GetCurrentScanCode() &&
-			   B->bUsesCollision &&
+			   B->bUsesCollision && !SmartAI::Ghost(A, B) &&
 			   B->GetIsTouching(center, radius)){
 				B->m_scanCode = CWorld::GetCurrentScanCode();
 				numCollisions = A->ProcessEntityCollision(B, aColPoints);
@@ -1726,7 +1727,7 @@ CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 			Bped = (CPed*)B;
 
 			bool isTouching = true;
-			if(!B->bUsesCollision ||
+			if(!B->bUsesCollision || SmartAI::Ghost(A, B) ||
 			   B->m_scanCode == CWorld::GetCurrentScanCode() ||
 			   B == A)
 				continue;

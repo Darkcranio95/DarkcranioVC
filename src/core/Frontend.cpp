@@ -46,6 +46,10 @@
 #include <string>
 #include <algorithm>
 
+// D3D9 centres the first row and column on the screen edge itself, so with multisampling a shape
+// that begins at 0 covers only half of them. The full screen parts of the menu begin past the edge.
+#define EDGE 2.0f
+
 // Similar story to Hud.cpp:
 // Game has colors inlined in code.
 // For easier modification we collect them here:
@@ -576,7 +580,7 @@ DrawMainMenuPicture(int alpha)
 	const float top = MainMenuCrop() * 0.5f, bottom = 1.0f - top;
 	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
 	mainMenuArt.SetAddressing(rwTEXTUREADDRESSCLAMP);
-	mainMenuArt.Draw(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(255, 255, 255, alpha),
+	mainMenuArt.Draw(CRect(-EDGE, -EDGE, SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE), CRGBA(255, 255, 255, alpha),
 		0.0f, top, 1.0f, top, 0.0f, bottom, 1.0f, bottom);
 }
 
@@ -3410,7 +3414,7 @@ CMenuManager::DrawBackground(bool transitionCall)
 
 	SetFrontEndRenderStates();
 
-	if(m_firstStartCounter < 255) { CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, 255)); }
+	if(m_firstStartCounter < 255) { CSprite2d::DrawRect(CRect(-EDGE, -EDGE, SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE), CRGBA(0, 0, 0, 255)); }
 
 	if(m_nMenuFadeAlpha != 0) {
 
@@ -3418,48 +3422,48 @@ CMenuManager::DrawBackground(bool transitionCall)
 
 			menuBg.Translate(m_nMenuFadeAlpha);
 			SetFrontEndRenderStates();
-			m_aFrontEndSprites[MENUSPRITE_BACKGROUND].Draw(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(255, 255, 255, FadeIn(255)));
+			m_aFrontEndSprites[MENUSPRITE_BACKGROUND].Draw(CRect(-EDGE, -EDGE, SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE), CRGBA(255, 255, 255, FadeIn(255)));
 			if(m_nCurrScreen == MENUPAGE_MAP) PrintMap();
 
 			// Left border
-			CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.bottomLeft_x), SCREEN_STRETCH_Y(menuBg.bottomLeft_y), 0.0f, SCREEN_HEIGHT,
-			                         SCREEN_STRETCH_X(menuBg.topLeft_x), SCREEN_STRETCH_Y(menuBg.topLeft_y), 0.0f, 0.0f, CRGBA(0, 0, 0, 255));
+			CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.bottomLeft_x), SCREEN_STRETCH_Y(menuBg.bottomLeft_y), -EDGE, SCREEN_HEIGHT + EDGE,
+			                         SCREEN_STRETCH_X(menuBg.topLeft_x), SCREEN_STRETCH_Y(menuBg.topLeft_y), -EDGE, -EDGE, CRGBA(0, 0, 0, 255));
 
 			// Top border
 			CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y), SCREEN_STRETCH_X(menuBg.topLeft_x),
-			                         SCREEN_STRETCH_Y(menuBg.topLeft_y), SCREEN_WIDTH, 0.0f, 0.0f, 0.0f, CRGBA(0, 0, 0, 255));
+			                         SCREEN_STRETCH_Y(menuBg.topLeft_y), SCREEN_WIDTH + EDGE, -EDGE, -EDGE, -EDGE, CRGBA(0, 0, 0, 255));
 
 			// Bottom border
-			CSprite2d::Draw2DPolygon(SCREEN_WIDTH, SCREEN_HEIGHT, 0.0f, SCREEN_HEIGHT, SCREEN_STRETCH_X(menuBg.bottomRight_x),
+			CSprite2d::Draw2DPolygon(SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE, -EDGE, SCREEN_HEIGHT + EDGE, SCREEN_STRETCH_X(menuBg.bottomRight_x),
 			                         SCREEN_STRETCH_Y(menuBg.bottomRight_y), SCREEN_STRETCH_X(menuBg.bottomLeft_x),
 			                         SCREEN_STRETCH_Y(menuBg.bottomLeft_y), CRGBA(0, 0, 0, 255));
 
 			// Right border
-			CSprite2d::Draw2DPolygon(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_STRETCH_X(menuBg.bottomRight_x), SCREEN_STRETCH_Y(menuBg.bottomRight_y),
-			                         SCREEN_WIDTH, 0.0f, SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y),
+			CSprite2d::Draw2DPolygon(SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE, SCREEN_STRETCH_X(menuBg.bottomRight_x), SCREEN_STRETCH_Y(menuBg.bottomRight_y),
+			                         SCREEN_WIDTH + EDGE, -EDGE, SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y),
 			                         CRGBA(0, 0, 0, 255));
 		} else {
 			m_nMenuFadeAlpha = 255;
 			m_firstStartCounter = 255;
-			m_aFrontEndSprites[MENUSPRITE_BACKGROUND].Draw(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(255, 255, 255, FadeIn(255)));
+			m_aFrontEndSprites[MENUSPRITE_BACKGROUND].Draw(CRect(-EDGE, -EDGE, SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE), CRGBA(255, 255, 255, FadeIn(255)));
 			if(m_nCurrScreen == MENUPAGE_MAP) PrintMap();
 
 			// Left border
-			CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.bottomLeft_x), SCREEN_STRETCH_Y(menuBg.bottomLeft_y), 0.0f, SCREEN_HEIGHT,
-			                         SCREEN_STRETCH_X(menuBg.topLeft_x), SCREEN_STRETCH_Y(menuBg.topLeft_y), 0.0f, 0.0f, CRGBA(0, 0, 0, 255));
+			CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.bottomLeft_x), SCREEN_STRETCH_Y(menuBg.bottomLeft_y), -EDGE, SCREEN_HEIGHT + EDGE,
+			                         SCREEN_STRETCH_X(menuBg.topLeft_x), SCREEN_STRETCH_Y(menuBg.topLeft_y), -EDGE, -EDGE, CRGBA(0, 0, 0, 255));
 
 			// Top border
 			CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y), SCREEN_STRETCH_X(menuBg.topLeft_x),
-			                         SCREEN_STRETCH_Y(menuBg.topLeft_y), SCREEN_WIDTH, 0.0f, 0.0f, 0.0f, CRGBA(0, 0, 0, 255));
+			                         SCREEN_STRETCH_Y(menuBg.topLeft_y), SCREEN_WIDTH + EDGE, -EDGE, -EDGE, -EDGE, CRGBA(0, 0, 0, 255));
 
 			// Bottom border
-			CSprite2d::Draw2DPolygon(SCREEN_WIDTH, SCREEN_HEIGHT, 0.0f, SCREEN_HEIGHT, SCREEN_STRETCH_X(menuBg.bottomRight_x),
+			CSprite2d::Draw2DPolygon(SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE, -EDGE, SCREEN_HEIGHT + EDGE, SCREEN_STRETCH_X(menuBg.bottomRight_x),
 			                         SCREEN_STRETCH_Y(menuBg.bottomRight_y), SCREEN_STRETCH_X(menuBg.bottomLeft_x),
 			                         SCREEN_STRETCH_Y(menuBg.bottomLeft_y), CRGBA(0, 0, 0, 255));
 
 			// Right border
-			CSprite2d::Draw2DPolygon(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_STRETCH_X(menuBg.bottomRight_x), SCREEN_STRETCH_Y(menuBg.bottomRight_y),
-			                         SCREEN_WIDTH, 0.0f, SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y),
+			CSprite2d::Draw2DPolygon(SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE, SCREEN_STRETCH_X(menuBg.bottomRight_x), SCREEN_STRETCH_Y(menuBg.bottomRight_y),
+			                         SCREEN_WIDTH + EDGE, -EDGE, SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y),
 			                         CRGBA(0, 0, 0, 255));
 		}
 	} else {
@@ -3583,20 +3587,20 @@ CMenuManager::DrawBackground(bool transitionCall)
 	if(booting) artBlend = toArt ? Clamp(m_nMenuFadeAlpha / 255.0f, 0.0f, 1.0f) : 0.0f;
 
 	if(booting && toArt) {
-		CSprite2d::DrawRect(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, 255));
+		CSprite2d::DrawRect(CRect(-EDGE, -EDGE, SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE), CRGBA(0, 0, 0, 255));
 	} else if(toArt != fromArt && mainMenuFade < 1.0f) {
 		menuBg.Translate(Min(m_nMenuFadeAlpha, 255));
 		SetFrontEndRenderStates();
-		m_aFrontEndSprites[MENUSPRITE_BACKGROUND].Draw(CRect(0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(255, 255, 255, 255));
-		CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.bottomLeft_x), SCREEN_STRETCH_Y(menuBg.bottomLeft_y), 0.0f, SCREEN_HEIGHT,
-		                         SCREEN_STRETCH_X(menuBg.topLeft_x), SCREEN_STRETCH_Y(menuBg.topLeft_y), 0.0f, 0.0f, CRGBA(0, 0, 0, 255));
+		m_aFrontEndSprites[MENUSPRITE_BACKGROUND].Draw(CRect(-EDGE, -EDGE, SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE), CRGBA(255, 255, 255, 255));
+		CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.bottomLeft_x), SCREEN_STRETCH_Y(menuBg.bottomLeft_y), -EDGE, SCREEN_HEIGHT + EDGE,
+		                         SCREEN_STRETCH_X(menuBg.topLeft_x), SCREEN_STRETCH_Y(menuBg.topLeft_y), -EDGE, -EDGE, CRGBA(0, 0, 0, 255));
 		CSprite2d::Draw2DPolygon(SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y), SCREEN_STRETCH_X(menuBg.topLeft_x),
-		                         SCREEN_STRETCH_Y(menuBg.topLeft_y), SCREEN_WIDTH, 0.0f, 0.0f, 0.0f, CRGBA(0, 0, 0, 255));
-		CSprite2d::Draw2DPolygon(SCREEN_WIDTH, SCREEN_HEIGHT, 0.0f, SCREEN_HEIGHT, SCREEN_STRETCH_X(menuBg.bottomRight_x),
+		                         SCREEN_STRETCH_Y(menuBg.topLeft_y), SCREEN_WIDTH + EDGE, -EDGE, -EDGE, -EDGE, CRGBA(0, 0, 0, 255));
+		CSprite2d::Draw2DPolygon(SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE, -EDGE, SCREEN_HEIGHT + EDGE, SCREEN_STRETCH_X(menuBg.bottomRight_x),
 		                         SCREEN_STRETCH_Y(menuBg.bottomRight_y), SCREEN_STRETCH_X(menuBg.bottomLeft_x),
 		                         SCREEN_STRETCH_Y(menuBg.bottomLeft_y), CRGBA(0, 0, 0, 255));
-		CSprite2d::Draw2DPolygon(SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_STRETCH_X(menuBg.bottomRight_x), SCREEN_STRETCH_Y(menuBg.bottomRight_y),
-		                         SCREEN_WIDTH, 0.0f, SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y),
+		CSprite2d::Draw2DPolygon(SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE, SCREEN_STRETCH_X(menuBg.bottomRight_x), SCREEN_STRETCH_Y(menuBg.bottomRight_y),
+		                         SCREEN_WIDTH + EDGE, -EDGE, SCREEN_STRETCH_X(menuBg.topRight_x), SCREEN_STRETCH_Y(menuBg.topRight_y),
 		                         CRGBA(0, 0, 0, 255));
 	}
 	// the border polygons switch blending off: turn it on again before the picture
@@ -4406,7 +4410,7 @@ CMenuManager::MessageScreen(const char *text, bool blackBg)
 	CFont::InitPerFrame();
 	DefinedState();
 	// CRGBA unused(255, 255, 255, 255);
-	if(blackBg) { CSprite2d::DrawRect(CRect(0, SCREEN_HEIGHT, SCREEN_WIDTH, 0), CRGBA(0, 0, 0, 255)); }
+	if(blackBg) { CSprite2d::DrawRect(CRect(-EDGE, SCREEN_HEIGHT + EDGE, SCREEN_WIDTH + EDGE, -EDGE), CRGBA(0, 0, 0, 255)); }
 
 	m_nMenuFadeAlpha = 255;
 	SmallMessageScreen(text);
@@ -7034,7 +7038,7 @@ CMenuManager::DrawOverlays(void)
 
 	DefinedState();
 
-	CSprite2d::DrawRect(CRect(0, SCREEN_HEIGHT, SCREEN_WIDTH, 0), CRGBA(0, 0, 0, 160));
+	CSprite2d::DrawRect(CRect(-EDGE, SCREEN_HEIGHT + EDGE, SCREEN_WIDTH + EDGE, -EDGE), CRGBA(0, 0, 0, 160));
 
 	// Ofc this is not hardcoded like that on Xbox, it should be a texture
 	DrawDialogBg(20.f, 160); // shadow
@@ -7407,11 +7411,11 @@ CMenuManager::DrawQuitGameScreen(void)
 
 	// Or we can see menu background from sides
 #ifdef ASPECT_RATIO_SCALE
-	CSprite2d::DrawRect(CRect(0, 0, MENU_X_LEFT_ALIGNED(0.f), SCREEN_HEIGHT), CRGBA(0, 0, 0, alpha));
-	CSprite2d::DrawRect(CRect(MENU_X_RIGHT_ALIGNED(0.f), 0, SCREEN_WIDTH, SCREEN_HEIGHT), CRGBA(0, 0, 0, alpha));
+	CSprite2d::DrawRect(CRect(-EDGE, -EDGE, MENU_X_LEFT_ALIGNED(0.f), SCREEN_HEIGHT + EDGE), CRGBA(0, 0, 0, alpha));
+	CSprite2d::DrawRect(CRect(MENU_X_RIGHT_ALIGNED(0.f), -EDGE, SCREEN_WIDTH + EDGE, SCREEN_HEIGHT + EDGE), CRGBA(0, 0, 0, alpha));
 #endif
 
-	splash->Draw(CRect(MENU_X_LEFT_ALIGNED(0.f), 0, MENU_X_RIGHT_ALIGNED(0.f), SCREEN_HEIGHT), CRGBA(255, 255, 255, alpha));
+	splash->Draw(CRect(MENU_X_LEFT_ALIGNED(0.f), -EDGE, MENU_X_RIGHT_ALIGNED(0.f), SCREEN_HEIGHT + EDGE), CRGBA(255, 255, 255, alpha));
 	if(alpha == 255 && exitSignalTimer == 150) RsEventHandler(rsQUITAPP, nil);
 
 	m_bShowMouse = false;

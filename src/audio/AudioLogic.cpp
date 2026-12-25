@@ -1020,6 +1020,8 @@ cAudioManager::ProcessVehicle(CVehicle* veh)
 	params.m_fDistance = GetDistanceSquared(m_sQueueSample.m_vecPos);
 	params.m_pTransmission = veh->pHandling != nil ? &veh->pHandling->Transmission : nil;
 	params.m_nIndex = veh->m_modelIndex - MI_FIRST_VEHICLE;
+	if (veh->m_modelIndex > MI_LAST_VEHICLE) // added model (tow truck): sounds like a Walton
+		params.m_nIndex = MI_WALTON - MI_FIRST_VEHICLE;
 	if (veh->GetStatus() == STATUS_SIMPLE)
 		params.m_fVelocityChange = veh->AutoPilot.m_fMaxTrafficSpeed * 0.02f;
 	else

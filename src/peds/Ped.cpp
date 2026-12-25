@@ -1632,7 +1632,7 @@ CPed::CalculateNewVelocity(void)
 	if (IsPedInControl()) {
 		float headAmount = DEGTORAD(m_headingRate) * CTimer::GetTimeStep();
 		m_fRotationCur = CGeneral::LimitRadianAngle(m_fRotationCur);
-		float limitedRotDest = CGeneral::LimitRadianAngle(m_fRotationDest);
+		float limitedRotDest = CGeneral::LimitRadianAngle(SmartAI::WalkHeading(this)); // a little to the side past others
 
 		if (m_fRotationCur - PI > limitedRotDest) {
 				limitedRotDest += 2 * PI;
@@ -2440,7 +2440,9 @@ CPed::ProcessControl(void)
 				m_nPedStateTimer = 0;
 			}
 		} else if (!GetPedAttractorManager()->IsInQueue(this, m_attractor)) {
-			if (m_panicCounter == 50 && IsPedInControl() && SmartAI::IsCrew(this)) {
+			if (m_panicCounter == 50 && IsPedInControl() && SmartAI::Unstick(this)) {
+				m_panicCounter = 0;
+			} else if (m_panicCounter == 50 && IsPedInControl() && SmartAI::IsCrew(this)) {
 				// does not give up and wander off like the others: a few steps to the side, then on again
 				StepAside();
 			} else if (m_panicCounter == 50 && IsPedInControl()) {
@@ -2471,6 +2473,11 @@ CPed::ProcessControl(void)
 						}
 					}
 					if (IsPlayer()) {
+						bHitSomethingLastFrame = true;
+						break;
+					}
+
+					if (SmartAI::Bumped(this, collidingEnt)) {
 						bHitSomethingLastFrame = true;
 						break;
 					}
@@ -4063,6 +4070,8 @@ CPed::GetLocalDirection(const CVector2D &posOffset)
 bool
 CPed::SetDirectionToWalkAroundVehicle(CVehicle* veh)
 {
+	if (SmartAI::Bumped(this, veh))
+		return false;
 	return SetFollowPath(m_vecSeekPos, 0.0f, m_nMoveState, veh, m_pedInObjective, m_nMoveState == PEDMOVE_WALK ? 2000 : 250);
 }
 
@@ -4094,6 +4103,9 @@ CPed::SetDirectionToWalkAroundObject(CEntity *obj)
 	float checkIntervalInTime;
 
 	if (m_nMoveState == PEDMOVE_NONE || m_nMoveState == PEDMOVE_STILL)
+		return;
+
+	if (SmartAI::Bumped(this, obj))
 		return;
 
 	if (CharCreatedBy != MISSION_CHAR && obj->GetModelIndex() == MI_PHONEBOOTH1) {
@@ -6270,6 +6282,9 @@ CPed::TurnBody(void)
 {
 	bool turnDone = true;
 
+	if (SmartAI::OnDetour(this)) // faces where he walks, not the one he chases
+		return false;
+
 	if (m_pLookTarget)
 		m_fLookDirection = CGeneral::GetRadianAngleBetweenPoints(
 					m_pLookTarget->GetPosition().x,
@@ -6422,6 +6437,13 @@ CPed::Seek(void)
 	}
 
 	CVector *nextNode = SeekFollowingPath();
+	CVector way;
+	if (!nextNode && seekPosDist >= distanceToCountItDone) {
+		if (SmartAI::NearEnough(this, m_vecSeekPos, seekPosDist))
+			distanceToCountItDone = seekPosDist + 0.1f;
+		else if (SmartAI::FindWay(this, m_vecSeekPos, way))
+			nextNode = &way;
+	}
 
 	if (nextNode || seekPosDist >= distanceToCountItDone) {
 		if (bIsRunning && nextMove != PEDMOVE_SPRINT)
@@ -6490,7 +6512,7 @@ CPed::Seek(void)
 		if (((m_nPedState == PED_FLEE_POS || m_nPedState == PED_FLEE_ENTITY) && m_nMoveState < nextMove)
 			|| (m_nPedState != PED_FLEE_POS && m_nPedState != PED_FLEE_ENTITY && m_nPedState != PED_FOLLOW_PATH && m_objective != OBJECTIVE_GOTO_CHAR_ON_FOOT && m_nWaitState == WAITSTATE_FALSE)) {
 
-			SetMoveState(nextMove);
+			SetMoveState((eMoveState)SmartAI::WalkPace(this, nextMove));
 		}
 		
 		SetMoveAnim();
@@ -6923,7 +6945,8 @@ CPed::WanderPath(void)
 	} else if (ThePaths.TestForPedTrafficLight(m_pLastPathNode, m_pNextPathNode)) {
 		SetWaitState(WAITSTATE_TRAFFIC_LIGHTS, nil);
 	} else if (ThePaths.TestCrossesRoad(m_pLastPathNode, m_pNextPathNode)) {
-		SetWaitState(WAITSTATE_CROSS_ROAD, nil);
+		if (!SmartAI::Walks(this)) // the others look for cars once they stand at the kerb
+			SetWaitState(WAITSTATE_CROSS_ROAD, nil);
 	} else if (m_pNextPathNode == previousLastNode) {
 		SetWaitState(WAITSTATE_DOUBLEBACK, nil);
 		Say(SOUND_PED_WAIT_DOUBLEBACK);
@@ -6933,6 +6956,9 @@ void
 CPed::Avoid(void)
 {
 	CPed *nearestPed;
+
+	if (SmartAI::Walks(this)) // sees them coming earlier
+		return;
 
 	if(m_pedStats->m_temper > m_pedStats->m_fear && m_pedStats->m_temper > 50)
 		return;
@@ -8246,7 +8272,7 @@ CPed::SeekCar(void)
 		}
 	}
 	bool foundBetterPosToSeek = PossiblyFindBetterPosToSeekCar(&dest, vehToSeek);
-	if (!foundBetterPosToSeek && SmartAI::IsCrew(this))
+	if (!foundBetterPosToSeek && (SmartAI::IsCrew(this) || SmartAI::Walks(this)))
 		foundBetterPosToSeek = SmartAI::WalkAroundCar(this, vehToSeek, dest);
 	m_vecSeekPos = dest;
 	float distToDestSqr = (m_vecSeekPos - GetPosition()).MagnitudeSqr();
@@ -9144,6 +9170,9 @@ CPed::SetWaitState(eWaitState state, void *time)
 			return;
 	}
 	m_nWaitState = state;
+	// nobody stands about for five seconds before he does something
+	if ((state == WAITSTATE_STUCK || state == WAITSTATE_DOUBLEBACK || state == WAITSTATE_HITWALL) && SmartAI::Walks(this))
+		m_nWaitTimer = CTimer::GetTimeInMilliseconds() + 800;
 }
 
 void
@@ -9186,7 +9215,7 @@ CPed::Wait(void)
 			break;
 
 		case WAITSTATE_CROSS_ROAD_LOOK:
-			if (CTimer::GetTimeInMilliseconds() > m_nWaitTimer) {
+			if (CTimer::GetTimeInMilliseconds() > m_nWaitTimer && !SmartAI::KeepsLooking(this)) {
 				ClearWaitState();
 				animAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_ROADCROSS);
 				if (animAssoc) {
@@ -9274,6 +9303,14 @@ CPed::Wait(void)
 					m_panicCounter = 0;
 					return;
 				}
+			}
+			if (SmartAI::Walks(this)) {
+				ClearWaitState();
+				RestoreHeadingRate();
+				SetMoveState(PEDMOVE_WALK);
+				m_nStoredMoveState = PEDMOVE_NONE;
+				m_panicCounter = 0;
+				return;
 			}
 
 			AnimationId animToPlay;
