@@ -773,6 +773,9 @@ void RenderOneRainStreak(CVector pos, CVector unused, int intensity, bool scale,
 
 void CWeather::RenderRainStreaks(void)
 {
+	if (SmartAI::viewPass == SmartAI::VIEW_ROOM)
+		return;
+
 	if (CTimer::GetIsCodePaused())
 		return;
 	int base_intensity = (64.0f - CTimeCycle::GetFogReduction()) / 64.0f * int(255 * Rain);

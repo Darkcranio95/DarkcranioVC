@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 #include <time.h>
 #include <chrono>
 #include <thread>
@@ -276,11 +277,19 @@ DoRWStuffStartOfFrame_Horizon(int16 TopRed, int16 TopGreen, int16 TopBlue, int16
 	return true;
 }
 
+static bool cityDrawn;	// this frame, behind the windows of a flat
+
 // This is certainly a very useful function
 void
 DoRWRenderHorizon(void)
 {
+	// the haze lies over the whole screen below the horizon, the city behind the windows is there already
+	if(cityDrawn && SmartAI::viewPass == SmartAI::VIEW_ROOM)
+		return;
 	CClouds::RenderHorizon();
+	// the sky is done, now nothing more on this side of the window
+	if(SmartAI::viewPass == SmartAI::VIEW_CITY)
+		UseCutPlanes((1 << VIEW_CUTS) - 1);
 }
 
 void
@@ -1681,6 +1690,79 @@ Render2dStuffAfterFade(void)
 	POP_RENDERGROUP();
 }
 
+// In a flat with a window in sight: the city as from the street first, the room comes over it.
+static bool
+DrawCityOutside(void)
+{
+	CDraw::CalculateAspectRatio();
+	CameraSize(Scene.camera, nil, SCREEN_VIEWWINDOW, SCREEN_ASPECT_RATIO);
+	int views = SmartAI::OpenViews(CanCutScreen());
+	if(views == 0)
+		return false;
+	bool drawn = false;
+	SetLightsWithTimeOfDayColour(Scene.world);
+	for(int i = 0; i < views; i++){
+		SmartAI::OpenView(i);
+#ifdef PC_WATER
+		CWaterLevel::PreCalcWaterGeometry();
+#endif
+#ifdef NEW_RENDERER
+		if(gbNewRenderer){
+			CWorld::AdvanceCurrentScanCode();
+			CRenderer::ClearForFrame();
+		}
+#endif
+		CRenderer::ConstructRenderList();
+		CRenderer::PreRender();
+		RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
+		CVisibilityPlugins::SetRenderWareCamera(Scene.camera);
+		RwCameraClear(Scene.camera, &gColourTop, CLEARMODE);
+		if(!RsCameraBeginUpdate(Scene.camera))
+			continue;
+		// nothing outside this window, another one may be there already
+		RwV2d half = *RwCameraGetViewWindow(Scene.camera);
+		const SmartAI::ViewRect &r = SmartAI::viewRect;
+		CutScreen(true, 0.5f - 0.5f*r.x1/half.x, 0.5f - 0.5f*r.z1/half.y, 0.5f - 0.5f*r.x0/half.x, 0.5f - 0.5f*r.z0/half.y);
+		// and nothing beside its glass, the sky neither
+		CVector normals[VIEW_CUTS];
+		float ahead[VIEW_CUTS];
+		SmartAI::ViewCuts(normals, ahead);
+		for(int k = 0; k < VIEW_CUTS; k++)
+			SetCutPlane(k, &normals[k], ahead[k]);
+		UseCutPlanes((1 << VIEW_CUTS) - 2);
+		TheCamera.m_viewMatrix.Update();
+		CClouds::RenderBackground(CTimeCycle::GetSkyTopRed(), CTimeCycle::GetSkyTopGreen(), CTimeCycle::GetSkyTopBlue(),
+						CTimeCycle::GetSkyBottomRed(), CTimeCycle::GetSkyBottomGreen(), CTimeCycle::GetSkyBottomBlue(),
+						255);
+		DefinedState();
+		RenderScene();
+		RenderEffects();
+		UseCutPlanes(0);
+		CutScreen(false);
+		RwCameraEndUpdate(Scene.camera);
+		drawn = true;
+	}
+	SmartAI::CloseViews();
+	SetLightsWithTimeOfDayColour(Scene.world);
+	return drawn;
+}
+
+// goes on with the picture there is, only the depth is new
+static bool
+DoRWStuffStartOfRoom(void)
+{
+	CDraw::CalculateAspectRatio();
+	CameraSize(Scene.camera, nil, SCREEN_VIEWWINDOW, SCREEN_ASPECT_RATIO);
+	CVisibilityPlugins::SetRenderWareCamera(Scene.camera);
+	RwCameraClear(Scene.camera, &gColourTop, CLEARMODE);
+
+	if(!RsCameraBeginUpdate(Scene.camera))
+		return false;
+
+	TheCamera.m_viewMatrix.Update();
+	return true;
+}
+
 void
 Idle(void *arg)
 {
@@ -1750,6 +1832,10 @@ Idle(void *arg)
 		RsMouseSetPos(&pos);
 #endif
 
+		bool cityOutside = DrawCityOutside();
+		cityDrawn = cityOutside;
+		SmartAI::viewPass = SmartAI::cityBelow != 0.0f ? SmartAI::VIEW_ROOM : SmartAI::VIEW_NONE;
+
 		tbStartTimer(0, "CnstrRenderList");
 #ifdef PC_WATER
 		CWaterLevel::PreCalcWaterGeometry();
@@ -1774,7 +1860,10 @@ Idle(void *arg)
 		RwCameraSetFogDistance(Scene.camera, CTimeCycle::GetFogStart());
 #endif
 
-		if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
+		if(cityOutside){
+			if(!DoRWStuffStartOfRoom())
+				goto popret;
+		}else if(CWeather::LightningFlash && !CCullZones::CamNoRain()){
 			if(!DoRWStuffStartOfFrame_Horizon(255, 255, 255, 255, 255, 255, 255))
 				goto popret;
 		}else{
@@ -1801,6 +1890,7 @@ Idle(void *arg)
 
 		RenderDebugShit();
 		RenderEffects();
+		SmartAI::viewPass = SmartAI::VIEW_NONE;
 
 		if((TheCamera.m_BlurType == MOTION_BLUR_NONE || TheCamera.m_BlurType == MOTION_BLUR_LIGHT_SCENE) &&
 		   TheCamera.m_ScreenReductionPercentage > 0.0f)
@@ -1871,7 +1961,8 @@ Idle(void *arg)
 		ProcessSlowMode();
 	return;
 
-popret:	POP_MEMID();	// MEMID_RENDER
+popret:	SmartAI::viewPass = SmartAI::VIEW_NONE;
+	POP_MEMID();	// MEMID_RENDER
 }
 
 void

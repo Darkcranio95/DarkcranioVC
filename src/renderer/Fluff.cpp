@@ -24,6 +24,7 @@
 #include "Replay.h"
 #include "Coronas.h"
 #include "SaveBuf.h"
+#include "SmartAI.h"
 
 #ifdef COMPATIBLE_SAVES
 #define SCRIPTPATHS_SAVE_SIZE 0x9C
@@ -467,7 +468,15 @@ void CMovingThings::Update()
 void CMovingThings::Render()
 {
 	PUSH_RENDERGROUP("CMovingThings::Render");
-	CSmokeTrails::Update();
+	// A flat hangs as high as the planes fly. Their trails belong to the city out of its window,
+	// and your cigarette to the room.
+	if (SmartAI::viewPass != SmartAI::VIEW_CITY)
+		CSmokeTrails::Update();
+	if (SmartAI::viewPass == SmartAI::VIEW_ROOM) {
+		CSmokeTrails::Render();
+		POP_RENDERGROUP();
+		return;
+	}
 
 	int i;
 	for (i = 0; i < ARRAY_SIZE(aScrollBars); ++i)
@@ -477,7 +486,8 @@ void CMovingThings::Render()
 	}
 
 	CPlaneTrails::Render();
-	CSmokeTrails::Render();
+	if (SmartAI::viewPass != SmartAI::VIEW_CITY)
+		CSmokeTrails::Render();
 	CPlaneBanners::Render();
 	POP_RENDERGROUP();
 }

@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "main.h"
 #include "Draw.h"
@@ -577,6 +578,7 @@ CCamera::Process(void)
 	GetMatrix().GetPosition().x += shakeOffset * ((shakeRand & 0xF) - 7);
 	GetMatrix().GetPosition().y += shakeOffset * (((shakeRand & 0xF0) >> 4) - 7);
 	GetMatrix().GetPosition().z += shakeOffset * (((shakeRand & 0xF00) >> 8) - 7);
+	SmartAI::KeepCameraIn(GetMatrix().GetPosition());
 
 	if(shakeOffset > 0.0f && m_BlurType != MOTION_BLUR_SNIPER)
 		SetMotionBlurAlpha(Min((int)(shakeStrength*255.0f) + 25, 150));
@@ -4332,6 +4334,9 @@ CCamera::IsSphereVisible(const CVector &center, float radius, const CMatrix *mat
 bool
 CCamera::IsSphereVisible(const CVector &center, float radius)
 {
+	// up in a flat you see the street out of the window, so nothing there may come and go in sight
+	if(SmartAI::cityBelow != 0.0f && SmartAI::viewPass == SmartAI::VIEW_NONE && center.z < 300.0f)
+		return SmartAI::SeenOutside(center, radius);
 	return IsSphereVisible(center, radius, &GetCameraMatrix());
 }
 

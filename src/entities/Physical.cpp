@@ -745,6 +745,14 @@ CPhysical::ApplyCollision(CPhysical *B, CColPoint &colpoint, float &impulseA, fl
 					impulseA = eA * speedA * A->GetMass(pointposA, colpoint.normal);
 					impulseB = impulseA;
 
+					if(SmartAI::PostStands(A, B)){
+						if(!A->bInfiniteMass){
+							A->ApplyMoveForce(colpoint.normal*impulseA);
+							A->ApplyTurnForce(colpoint.normal*impulseA, pointposA);
+						}
+						return true;
+					}
+
 					if(Bobj->m_nCollisionDamageEffect && impulseA > 20.0f){
 						Bobj->ObjectDamage(impulseA);
 						if(!B->bUsesCollision){
@@ -1946,7 +1954,7 @@ CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 						A->m_vecTurnFriction += turnSpeed * -0.3f / numCollisions;
 					}
 
-					if(B->IsObject() && Bobj->m_nCollisionDamageEffect && maxImpulseA > 20.0f)
+					if(B->IsObject() && Bobj->m_nCollisionDamageEffect && maxImpulseA > 20.0f && !SmartAI::PostStands(A, B))
 						Bobj->ObjectDamage(maxImpulseA);
 
 					if(!CWorld::bSecondShift)
@@ -2087,7 +2095,7 @@ CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 				else if(B->GetModelIndex() == MI_TRAIN && A->IsPed() &&
 				  (!Aped->IsPlayer() || A->bHasHitWall))
 					Aped->KillPedWithCar((CVehicle*)B, maxImpulseA*2.0f);
-				else if(B->IsObject() && B->bUsesCollision && A->IsVehicle()){
+				else if(B->IsObject() && B->bUsesCollision && A->IsVehicle() && !SmartAI::PostStands(A, B)){
 					// BUG? not impulseA?
 					if(Bobj->m_nCollisionDamageEffect && maxImpulseB > 20.0f)
 						Bobj->ObjectDamage(maxImpulseB);

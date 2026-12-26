@@ -827,10 +827,15 @@ CPed::ProcessObjective(void)
 			if (bIsDucking)
 				ClearDuck();
 			bIsPointingGunAt = false;
-			CVector spot = CopSight::SearchPoint(m_randomSeed);
-			if ((spot - GetPosition()).MagnitudeSqr2D() > sq(2.0f)) {
-				SetSeek(spot, 1.5f);
-				SetMoveState(PEDMOVE_RUN);
+			CVector spot;
+			int pace = SmartAI::SearchOnFoot(this, spot);
+			if (pace == PEDMOVE_NONE) {
+				spot = CopSight::SearchPoint(m_randomSeed);
+				pace = (spot - GetPosition()).MagnitudeSqr2D() > sq(2.0f) ? PEDMOVE_RUN : PEDMOVE_STILL;
+			}
+			if (pace != PEDMOVE_STILL) {
+				SetSeek(spot, 1.0f);
+				SetMoveState((eMoveState)pace);
 			} else {
 				SetIdle();
 				SetMoveState(PEDMOVE_STILL);

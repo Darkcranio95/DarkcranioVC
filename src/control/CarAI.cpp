@@ -76,12 +76,18 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 			if (searching)
 				BackToCruisingIfNoWantedLevel(pVehicle);
 		} else if (CopSight::IsLost()) {
-			CVector spot = CopSight::SearchPoint(pVehicle->m_randomSeed);
+			CVector spot;
+			if (!SmartAI::SearchByCar(pVehicle, spot))
+				spot = CopSight::SearchPoint(pVehicle->m_randomSeed);
 			// arrived earlier, or only just joined: send it to where they are looking now
 			bool waiting = (mission == MISSION_NONE || mission == MISSION_CRUISE)
 				&& pVehicle->pDriver->m_nPedState == PED_DRIVING && pVehicle->pDriver->m_objective != OBJECTIVE_LEAVE_CAR
 				&& (spot - pVehicle->GetPosition()).MagnitudeSqr2D() > sq(12.0f);
-			if (chasing || searching || waiting) {
+			if ((chasing || searching) && SmartAI::SearchGetsOut(pVehicle)) {
+				TellOccupantsToLeaveCar(pVehicle);
+				pVehicle->AutoPilot.m_nCruiseSpeed = 0;
+				pVehicle->AutoPilot.m_nCarMission = MISSION_STOP_FOREVER; // they walk from here
+			} else if (chasing || searching || waiting) {
 				// plan a new route when the spot changes or the old one ran out
 				if (chasing || waiting || (pVehicle->AutoPilot.m_vecDestinationCoors - spot).MagnitudeSqr2D() > sq(1.0f)) {
 					pVehicle->SetStatus(STATUS_PHYSICS);
@@ -94,7 +100,7 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 				// hurry while far away, then creep around looking
 				float dist = (spot - pVehicle->GetPosition()).Magnitude2D();
 				pVehicle->AutoPilot.m_nCruiseSpeed = dist > 60.0f ? FindPoliceCarSpeedForWantedLevel(pVehicle) :
-					dist > 8.0f ? 16 : 6;
+					dist > 8.0f ? 11 : 6;
 			}
 		} else if ((chasing && (mission == MISSION_RAMPLAYER_FARAWAY || mission == MISSION_BLOCKPLAYER_FARAWAY)) || searching) {
 			CVector ahead;
@@ -473,6 +479,7 @@ void CCarAI::UpdateCarAI(CVehicle* pVehicle)
 		if (CTimer::GetTimeInMilliseconds() - pVehicle->AutoPilot.m_nTimeToStartMission > 30000 &&
 		  CTimer::GetPreviousTimeInMilliseconds() - pVehicle->AutoPilot.m_nTimeToStartMission <= 30000 &&
 		  pVehicle->AutoPilot.m_nCarMission == MISSION_CRUISE &&
+		  !SmartAI::SmartDriving && // he would drive round things for the rest of his life
 		  !CTrafficLights::ShouldCarStopForBridge(pVehicle)){
 			pVehicle->SetStatus(STATUS_PHYSICS);
 			CCarCtrl::SwitchVehicleToRealPhysics(pVehicle);

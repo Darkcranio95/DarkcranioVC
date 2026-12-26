@@ -37,6 +37,8 @@
 namespace CopSight
 {
 static CVector lastSeen;
+static CVector lastSpeed;     // which way he went
+static bool lastInCar;
 static uint32 lastSeenTime;
 static uint32 nextCheck;
 static bool active;
@@ -91,6 +93,15 @@ Disguise(CPlayerPed *player)
 	return car && car->IsCar() ? DISGUISE_CAR : DISGUISE_NONE; // same clothes, hidden inside
 }
 
+static void
+Seen(uint32 now)
+{
+	lastSeen = FindPlayerCoors();
+	lastSpeed = FindPlayerSpeed();
+	lastInCar = FindPlayerVehicle() != nil;
+	lastSeenTime = now;
+}
+
 // own = the car the watcher sits in
 static bool
 Clear(const CVector &from, const CVector &to, CEntity *own, bool carsBlock)
@@ -112,6 +123,11 @@ AnyoneSeesPlayer(CPlayerPed *player, int disguise)
 	// on foot you can get behind a parked car
 	bool cover = !FindPlayerVehicle();
 	bool shooting = player->m_nPedState == PED_ATTACK && !player->GetWeapon()->IsTypeMelee();
+	// They search every corner now, so they have to come closer to notice somebody who hides
+	// on foot, closer still when he is crouched.
+	float notice = 1.0f;
+	if (cover && SmartAI::Enabled && SmartAI::LostSearch && IsLost())
+		notice = player->bIsDucking ? 0.55f : 0.75f;
 
 	CPedPool *peds = CPools::GetPedPool();
 	for (int i = peds->GetSize() - 1; i >= 0; i--) {
@@ -131,7 +147,7 @@ AnyoneSeesPlayer(CPlayerPed *player, int disguise)
 			return true;
 		if (shooting && dist < COPSIGHT_SHOT_RANGE) // heard it
 			return true;
-		if (dist >= (inCar ? carRange[disguise] : footRange[disguise]))
+		if (dist >= (inCar ? carRange[disguise] : footRange[disguise]) * notice)
 			continue;
 		// on foot they cannot see behind themselves, in a car they use the mirrors
 		if (!inCar && DotProduct2D(diff, cop->GetForward()) < -0.2f * dist)
@@ -169,8 +185,7 @@ Update(void)
 	// new stars: they know where the crime happened
 	if (!active || now < lastSeenTime) {
 		active = true;
-		lastSeen = FindPlayerCoors();
-		lastSeenTime = now;
+		Seen(now);
 		nextCheck = now;
 		wanted = CurrentLook(player);
 		lastLevel = player->m_pWanted->GetWantedLevel();
@@ -179,8 +194,7 @@ Update(void)
 	// another star means somebody saw you do it
 	int level = player->m_pWanted->GetWantedLevel();
 	if (level > lastLevel) {
-		lastSeen = FindPlayerCoors();
-		lastSeenTime = now;
+		Seen(now);
 		wanted = CurrentLook(player);
 	}
 	lastLevel = level;
@@ -190,8 +204,7 @@ Update(void)
 
 	int disguise = IsLost() ? Disguise(player) : DISGUISE_NONE;
 	if (AnyoneSeesPlayer(player, disguise)) {
-		lastSeen = FindPlayerCoors();
-		lastSeenTime = now;
+		Seen(now);
 		wanted = CurrentLook(player);
 		disguise = DISGUISE_NONE;
 	}
@@ -231,6 +244,8 @@ Report(const CVector &where)
 		return;
 	active = true;
 	lastSeen = where;
+	lastSpeed = CVector(0.0f, 0.0f, 0.0f);
+	lastInCar = false;
 	lastSeenTime = CTimer::GetTimeInMilliseconds() - COPSIGHT_MEMORY_MS - 1;
 	lastLevel = FindPlayerPed()->m_pWanted->GetWantedLevel();
 }
@@ -239,6 +254,18 @@ bool
 IsLost(void)
 {
 	return bEnableCopSight && active && CTimer::GetTimeInMilliseconds() - lastSeenTime > COPSIGHT_MEMORY_MS;
+}
+
+bool
+LastSeen(Sighting &seen)
+{
+	if (!IsLost())
+		return false;
+	seen.at = lastSeen;
+	seen.speed = lastSpeed;
+	seen.since = lastSeenTime;
+	seen.byCar = lastInCar;
+	return true;
 }
 
 CVector

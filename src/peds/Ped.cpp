@@ -9977,6 +9977,8 @@ CPed::CanPedJumpThis(CEntity *unused, CVector *damageNormal)
 void
 CPed::SetJump(void)
 {
+	if (IsPlayer() && !SmartAI::RoomToJump(this))
+		return;
 #ifdef CUSTOM_SWIMMING
 	if (bIsSwimming)
 		return;

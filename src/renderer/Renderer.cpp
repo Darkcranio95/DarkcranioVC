@@ -1,5 +1,6 @@
 #define WITHD3D
 #include "common.h"
+#include "SmartAI.h"
 
 #include "main.h"
 #include "Lights.h"
@@ -270,7 +271,7 @@ HighAltitudeStaticMapBucket(CSimpleModelInfo *mi, int32 x, int32 y)
 static bool
 ShouldScanFarStaticMapEntities(void)
 {
-	return TheCamera.GetPosition().z > HIGH_ALTITUDE_STATIC_MAP_RENDER_Z;
+	return TheCamera.GetPosition().z > HIGH_ALTITUDE_STATIC_MAP_RENDER_Z && SmartAI::viewPass != SmartAI::VIEW_ROOM;
 }
 
 static bool
@@ -763,6 +764,9 @@ enum Visbility
 int32
 CRenderer::SetupEntityVisibility(CEntity *ent)
 {
+	if(SmartAI::viewPass != SmartAI::VIEW_NONE && SmartAI::Unseen(ent))
+		return VIS_INVISIBLE;
+
 	CSimpleModelInfo *mi = (CSimpleModelInfo*)CModelInfo::GetModelInfo(ent->m_modelIndex);
 	CTimeModelInfo *ti;
 	int32 other;
@@ -1200,6 +1204,17 @@ CRenderer::ScanWorld(void)
 	vectors[CORNER_PRIO_RIGHT].y = vectors[CORNER_LOD_RIGHT].y * 0.2f;
 	vectors[CORNER_PRIO_RIGHT].z = vectors[CORNER_LOD_RIGHT].z;
 	RwV3dTransformPoints(vectors, vectors, 9, cammatrix);
+	if(SmartAI::viewPass == SmartAI::VIEW_CITY){
+		// only what is behind the window
+		CVector left, right;
+		SmartAI::ViewEdges(left, right);
+		vectors[CORNER_FAR_TOPLEFT] = vectors[CORNER_CAM] + left*f;
+		vectors[CORNER_FAR_TOPRIGHT] = vectors[CORNER_CAM] + right*f;
+		vectors[CORNER_LOD_LEFT] = vectors[CORNER_CAM] + left*LOD_DISTANCE;
+		vectors[CORNER_LOD_RIGHT] = vectors[CORNER_CAM] + right*LOD_DISTANCE;
+		vectors[CORNER_PRIO_LEFT] = vectors[CORNER_LOD_LEFT];
+		vectors[CORNER_PRIO_RIGHT] = vectors[CORNER_LOD_RIGHT];
+	}
 
 	m_loadingPriority = false;
 	if(TheCamera.Cams[TheCamera.ActiveCam].Mode == CCam::MODE_TOPDOWN ||
@@ -1603,6 +1618,9 @@ CRenderer::InsertEntityIntoList(CEntity *ent)
 void
 CRenderer::ScanBigBuildingList(CPtrList &list)
 {
+	if(SmartAI::viewPass == SmartAI::VIEW_ROOM)
+		return;
+
 	CPtrNode *node;
 	CEntity *ent;
 	int vis;
@@ -1632,6 +1650,9 @@ CRenderer::ScanBigBuildingList(CPtrList &list)
 void
 CRenderer::ScanFarAwayVehicles(void)
 {
+	if(SmartAI::viewPass == SmartAI::VIEW_ROOM)
+		return;
+
 	CVehiclePool *vehiclePool = CPools::GetVehiclePool();
 	CEntity *ent;
 	int vis;
@@ -1689,7 +1710,7 @@ CRenderer::ScanSectorList(CPtrList *lists)
 					break;
 				// fall through
 			case VIS_OFFSCREEN:
-				ent->bOffscreen = true;
+				ent->bOffscreen = SmartAI::viewPass != SmartAI::VIEW_CITY; // another window may show it
 				dx = ms_vecCameraPosition.x - ent->GetPosition().x;
 				dy = ms_vecCameraPosition.y - ent->GetPosition().y;
 				if(dx > -30.0f && dx < 30.0f &&
@@ -1734,7 +1755,7 @@ CRenderer::ScanSectorList_Priority(CPtrList *lists)
 					break;
 				// fall through
 			case VIS_OFFSCREEN:
-				ent->bOffscreen = true;
+				ent->bOffscreen = SmartAI::viewPass != SmartAI::VIEW_CITY; // another window may show it
 				dx = ms_vecCameraPosition.x - ent->GetPosition().x;
 				dy = ms_vecCameraPosition.y - ent->GetPosition().y;
 				if(dx > -30.0f && dx < 30.0f &&
@@ -1794,7 +1815,7 @@ CRenderer::ScanSectorList_FarStaticMapEntities(CPtrList *lists)
 					break;
 				// fall through
 			case VIS_OFFSCREEN:
-				ent->bOffscreen = true;
+				ent->bOffscreen = SmartAI::viewPass != SmartAI::VIEW_CITY; // another window may show it
 				dx = ms_vecCameraPosition.x - ent->GetPosition().x;
 				dy = ms_vecCameraPosition.y - ent->GetPosition().y;
 				if(dx > -30.0f && dx < 30.0f &&
@@ -1837,7 +1858,7 @@ CRenderer::ScanSectorList_Subway(CPtrList *lists)
 				InsertEntityIntoList(ent);
 				break;
 			case VIS_OFFSCREEN:
-				ent->bOffscreen = true;
+				ent->bOffscreen = SmartAI::viewPass != SmartAI::VIEW_CITY; // another window may show it
 				dx = ms_vecCameraPosition.x - ent->GetPosition().x;
 				dy = ms_vecCameraPosition.y - ent->GetPosition().y;
 				if(dx > -30.0f && dx < 30.0f &&

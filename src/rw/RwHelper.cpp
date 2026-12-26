@@ -2,6 +2,7 @@
 #include "common.h"
 #include <rpskin.h>
 
+#include "main.h"
 #include "Timecycle.h"
 #include "skeleton.h"
 #include "Debug.h"
@@ -104,6 +105,66 @@ SetCullMode(uint32 mode)
 		RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)mode);
 	else
 		RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
+}
+
+// Nothing is drawn outside a part of the screen, 0 to 1 from the top left. Only between
+// RwCameraBeginUpdate and RwCameraEndUpdate.
+bool
+CanCutScreen(void)
+{
+#ifdef RW_D3D9
+	return true;
+#else
+	return false;
+#endif
+}
+
+void
+CutScreen(bool cut, float left, float top, float right, float bottom)
+{
+#ifdef RW_D3D9
+	if(cut){
+		RwRaster *screen = RwCameraGetRaster(Scene.camera);
+		int32 w = RwRasterGetWidth(screen), h = RwRasterGetHeight(screen);
+		RECT r;
+		r.left = Clamp((int32)(left*w) - 1, 0, w);
+		r.top = Clamp((int32)(top*h) - 1, 0, h);
+		r.right = Clamp((int32)(right*w) + 2, r.left, w);
+		r.bottom = Clamp((int32)(bottom*h) + 2, r.top, h);
+		rw::d3d::d3ddevice->SetScissorRect(&r);
+	}
+	rw::d3d::d3ddevice->SetRenderState(D3DRS_SCISSORTESTENABLE, cut);
+#endif
+}
+
+// Planes nothing is drawn behind, up to 6: normal points at what stays, ahead is how far the plane
+// is from the camera that way. For the camera as it is now, between the same two.
+void
+SetCutPlane(int number, const RwV3d *normal, float ahead)
+{
+#ifdef RW_D3D9
+	// The shaders want it in clip space. x and y there are those of the view times proj 0 and 5,
+	// w is the depth, z is depth*proj 10 + proj 14.
+	const rw::Camera *cam = Scene.camera;
+	const float *view = (const float*)&cam->devView, *proj = (const float*)&cam->devProj;
+	float n[3], plane[4];
+	for(int i = 0; i < 3; i++)
+		n[i] = normal->x*view[i] + normal->y*view[4 + i] + normal->z*view[8 + i];
+	plane[0] = n[0]/proj[0];
+	plane[1] = n[1]/proj[5];
+	plane[2] = -ahead/proj[14];
+	plane[3] = n[2] - plane[2]*proj[10];
+	rw::d3d::d3ddevice->SetClipPlane(number, plane);
+#endif
+}
+
+// a bit for each of them that counts from now on
+void
+UseCutPlanes(uint32 which)
+{
+#ifdef RW_D3D9
+	rw::d3d::d3ddevice->SetRenderState(D3DRS_CLIPPLANEENABLE, which);
+#endif
 }
 
 #ifndef FINAL

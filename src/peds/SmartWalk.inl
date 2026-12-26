@@ -928,6 +928,8 @@ WalkPace(CPed *ped, int pace)
 }
 
 // The heading he turns to: the one he wants, or a little to the side past somebody.
+static float DrunkSway(CPed *ped); // SmartNight.inl
+
 float
 WalkHeading(CPed *ped)
 {
@@ -946,6 +948,7 @@ WalkHeading(CPed *ped)
 	default:
 		return want;
 	}
+	want += DrunkSway(ped);
 	Walker &w = WalkerOf(ped);
 	uint32 now = CTimer::GetTimeInMilliseconds();
 	if (now < w.turnNext)

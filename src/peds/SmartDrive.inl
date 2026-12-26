@@ -16,6 +16,7 @@ static Pilot *PilotOf(CVehicle *car);
 static void BeginPass(CVehicle *car, Pilot &pilot, CVehicle *other, uint32 now);
 static bool ChaseDetour(CVehicle *car, float &left);
 static bool WayBack(CVehicle *car, CVector &spot);
+static bool InEvent(CVehicle *car);
 
 #define PILOT_PLANS 4         // cars that may plan in the same frame
 
@@ -62,6 +63,8 @@ struct Pilot {
 	int8 oldSpeed;
 	bool home;                    // off the road, goes back the way he came
 	uint32 forward;               // no use reversing that way until then
+	CVector triedAt;              // worked himself free here so many times
+	int tries;
 };
 static Pilot pilots[NUMVEHICLES]; // by vehicle pool slot
 
@@ -100,7 +103,84 @@ AddBlock(const CVector &pos, const CVector &fwd, float length, float width, cons
 	b.walks = walks;
 }
 
-// everything solid nearby that isn't part of the map
+// Telegraph poles and the like belong to the map. The few lines CheckMap draws along the car
+// go past something that thin. True if this is one, foot: where it stands at the height z.
+static bool
+MapPost(CEntity *entity, float z, CVector &foot, float &half)
+{
+	CColModel *col = entity->GetColModel();
+	if (!entity->bUsesCollision || !col || col->boundingSphere.radius > 30.0f || col->numTriangles > 200)
+		return false;
+	float low = z - 0.4f - entity->GetPosition().z, high = low + 0.9f;
+	float x0 = 1000.0f, y0 = 1000.0f, x1 = -1000.0f, y1 = -1000.0f;
+	#define REACHES(ax, ay, bx, by) { x0 = Min(x0, ax); y0 = Min(y0, ay); x1 = Max(x1, bx); y1 = Max(y1, by); }
+	for (int i = 0; i < col->numBoxes; i++) {
+		CColBox &box = col->boxes[i];
+		if (box.max.z > low && box.min.z < high)
+			REACHES(box.min.x, box.min.y, box.max.x, box.max.y)
+	}
+	for (int i = 0; i < col->numSpheres; i++) {
+		CColSphere &ball = col->spheres[i];
+		if (ball.center.z + ball.radius > low && ball.center.z - ball.radius < high)
+			REACHES(ball.center.x - ball.radius, ball.center.y - ball.radius, ball.center.x + ball.radius, ball.center.y + ball.radius)
+	}
+	for (int i = 0; i < col->numTriangles; i++) {
+		CVector v[3] = { col->vertices[col->triangles[i].a].Get(), col->vertices[col->triangles[i].b].Get(), col->vertices[col->triangles[i].c].Get() };
+		for (int k = 0; k < 3; k++) {
+			const CVector &a = v[k], &b = v[(k + 1) % 3];
+			if (a.z >= low && a.z <= high)
+				REACHES(a.x, a.y, a.x, a.y)
+			for (int j = 0; j < 2; j++) {
+				float at = j ? high : low;
+				if ((a.z - at) * (b.z - at) < 0.0f) {
+					CVector p = a + (b - a) * ((at - a.z) / (b.z - a.z));
+					REACHES(p.x, p.y, p.x, p.y)
+				}
+			}
+		}
+	}
+	#undef REACHES
+	float size = Max(x1 - x0, y1 - y0);
+	if (x1 < x0 || size > 1.4f)
+		return false;
+	foot = entity->GetMatrix() * CVector((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, low);
+	half = Max(0.15f, size * 0.5f);
+	return true;
+}
+
+// Is this a lamp post, a traffic light or a tree, and where does it stand? Hardly any of them has
+// its foot where its position is, the light over the road is up to 7.5 m away from it.
+static bool
+ObjectPost(CObject *o, float z, CVector &foot, float &half)
+{
+	int mi = o->GetModelIndex();
+	float right = 0.0f, ahead = 0.0f;
+	if (mi == MI_TRAFFICLIGHTS) {
+		right = 2.95f;
+		ahead = 0.14f;
+	} else if (mi == MI_TRAFFICLIGHTS_MIAMI) {
+		right = 4.84f;
+		ahead = 1.3f;
+	} else if (mi == MI_TRAFFICLIGHTS_TWOVERTICAL) {
+		right = 7.5f;
+		ahead = 0.14f;
+	} else if (mi == MI_SINGLESTREETLIGHTS1)
+		right = 0.69f;
+	else if (mi == MI_SINGLESTREETLIGHTS3) {
+		right = 1.11f;
+		ahead = 0.14f;
+	} else if (!(mi == MI_SINGLESTREETLIGHTS2 || mi == MI_DOUBLESTREETLIGHTS || mi == MI_STREETLAMP1
+		|| mi == MI_STREETLAMP2 || IsTreeModel(mi)))
+		return false;
+	// what it has at the height of a car, or else what is known of it
+	if (!MapPost(o, z, foot, half)) {
+		foot = o->GetPosition() + o->GetRight() * right + o->GetForward() * ahead;
+		half = 0.3f;
+	}
+	return true;
+}
+
+// everything solid nearby that isn't part of the map, and what is too thin there
 static void
 FindBlocks(CVehicle *car, CVehicle *skip, bool chasing)
 {
@@ -115,6 +195,15 @@ FindBlocks(CVehicle *car, CVehicle *skip, bool chasing)
 		CBox &box = v->GetColModel()->boundingBox;
 		AddBlock(v->GetPosition() + v->GetForward() * ((box.max.y + box.min.y) * 0.5f), v->GetForward(),
 			(box.max.y - box.min.y) * 0.5f, (box.max.x - box.min.x) * 0.5f, v->GetMoveSpeed(), false);
+	}
+	CEntity *around[40];
+	int16 many = 0;
+	CWorld::FindObjectsInRange(me, 20.0f, true, &many, ARRAY_SIZE(around), around, true, false, false, false, false);
+	for (int i = 0; i < many; i++) {
+		CVector foot;
+		float half;
+		if (MapPost(around[i], me.z, foot, half) && (foot - me).MagnitudeSqr2D() < sq(20.0f))
+			AddBlock(foot, CVector(0.0f, 1.0f, 0.0f), half, half, CVector(0.0f, 0.0f, 0.0f), false);
 	}
 	CPedPool *peds = CPools::GetPedPool();
 	for (int i = peds->GetSize() - 1; i >= 0; i--) {
@@ -132,21 +221,19 @@ FindBlocks(CVehicle *car, CVehicle *skip, bool chasing)
 		// posts: only the foot counts, not the arm over the road
 		int mi = o->GetModelIndex();
 		CVector foot = o->GetPosition();
-		bool post = true;
-		if (mi == MI_TRAFFICLIGHTS)
-			foot += o->GetRight() * 2.957f + o->GetForward() * 0.147f;
-		else if (mi == MI_SINGLESTREETLIGHTS1)
-			foot += o->GetRight() * 0.744f;
-		else if (mi == MI_SINGLESTREETLIGHTS3)
-			foot += o->GetRight() * 1.143f + o->GetForward() * 0.145f;
-		else if (!(mi == MI_SINGLESTREETLIGHTS2 || mi == MI_DOUBLESTREETLIGHTS || mi == MI_STREETLAMP1
-			|| mi == MI_STREETLAMP2 || IsTreeModel(mi)))
-			post = false;
+		float half = 0.3f;
+		bool post = ObjectPost(o, me.z, foot, half);
+		if (post && !IsTreeModel(mi) && o->GetUp().z < 0.7f)
+			continue; // knocked over: drive over it
 		if (!post && (o->m_fMass < 100.0f || Abs(foot.z - me.z) > 3.0f))
 			continue; // bins, cones and boxes just get pushed over
 		CBox &box = o->GetColModel()->boundingBox;
-		if (post || box.max.z - box.min.z > 3.5f)
-			AddBlock(foot, CVector(0.0f, 1.0f, 0.0f), 0.3f, 0.3f, CVector(0.0f, 0.0f, 0.0f), false);
+		if (!post && box.max.z - box.min.z > 3.5f) {
+			MapPost(o, me.z, foot, half); // some other thing with an arm perhaps
+			post = true;
+		}
+		if (post)
+			AddBlock(foot, CVector(0.0f, 1.0f, 0.0f), half, half, CVector(0.0f, 0.0f, 0.0f), false);
 		else
 			AddBlock(foot, o->GetForward(), Max(box.max.y, -box.min.y), Max(box.max.x, -box.min.x), o->GetMoveSpeed(), false);
 	}
@@ -167,6 +254,24 @@ Touches(const Pose &p, float length, float width, float middle, const Block &b, 
 		&& Abs(dy * c - dx * s) < width + b.length * ss + b.width * cc
 		&& Abs(dx * b.fx + dy * b.fy) < b.length + length * cc + width * ss
 		&& Abs(dy * b.fx - dx * b.fy) < b.width + length * ss + width * cc;
+}
+
+// How far the block sticks into the box round the car, below 0 not at all.
+static float
+Inside(const Pose &p, const Body &body, const Block &b)
+{
+	float c = Cos(p.h), s = Sin(p.h), cc = Abs(c * b.fx + s * b.fy), ss = Abs(c * b.fy - s * b.fx);
+	float dx = b.x - (p.x + c * body.middle), dy = b.y - (p.y + s * body.middle);
+	return Min(body.length + b.length * cc + b.width * ss - Abs(dx * c + dy * s), body.width + b.length * ss + b.width * cc - Abs(dy * c - dx * s));
+}
+
+// Those he touches already. The boxes are bigger than what is in them, so he may be a good bit
+// into one: any way is free then on which it does not get worse.
+static void
+FindTouched(const Pose &from, const Body &body, float *into)
+{
+	for (int i = 0; i < numBlocks; i++)
+		into[i] = blocks[i].walks ? -1.0f : Inside(from, body, blocks[i]);
 }
 
 // one metre on (or back), turning about the rear axle
@@ -190,6 +295,8 @@ TryCurve(const Pose &from, const Body &body, float goal, float speed, int length
 	float lock = Min(PILOT_LOCK, Atan2(axles * grip, sq(speed))); // no more than the tyres hold
 	float gx = Cos(goal), gy = Sin(goal);
 	Pose p = from;
+	float into[PILOT_BLOCKS];
+	FindTouched(from, body, into);
 	way[0] = p;
 	c.hit = -1;
 	c.sharpest = 0.0f;
@@ -217,7 +324,8 @@ TryCurve(const Pose &from, const Body &body, float goal, float speed, int length
 		// little room right at the start, he may be standing against something
 		float room = Min(0.35f, s * 0.1f - 0.05f);
 		for (int i = 0; i < numBlocks && c.hit == -1; i++)
-			if (Touches(p, body.length, body.width, body.middle, blocks[i], Min(s / pace, 2.5f), room))
+			if (Touches(p, body.length, body.width, body.middle, blocks[i], Min(s / pace, 2.5f), room)
+				&& (into[i] < 0.0f || Inside(p, body, blocks[i]) > into[i] + 0.03f))
 				c.hit = i;
 		if (c.hit != -1)
 			break;
@@ -233,6 +341,29 @@ TryCurve(const Pose &from, const Body &body, float goal, float speed, int length
 		+ (c.shift < 0.0f ? 0.5f : 0.0f); // rather pass on the left
 }
 
+static bool
+SoftGround(uint8 s)
+{
+	return s == SURFACE_GRASS || s == SURFACE_GRAVEL || s == SURFACE_MUD_DRY
+		|| s == SURFACE_SAND || s == SURFACE_SAND_BEACH;
+}
+
+// Would a wheel go on grass or sand with the car there?
+static bool
+OnSoftGround(const Pose &p, const Body &body, float end, float z)
+{
+	CColPoint point;
+	CEntity *entity = nil;
+	for (int side = -1; side <= 1; side += 2) {
+		float along = body.middle + end * body.length, w = side * body.width;
+		CVector at(p.x + Cos(p.h) * along - Sin(p.h) * w, p.y + Sin(p.h) * along + Cos(p.h) * w, z + 2.0f);
+		if (CWorld::ProcessVerticalLine(at, z - 3.0f, point, entity, true, false, false, false, false, false, nil)
+			&& SoftGround(point.surfaceB))
+			return true;
+	}
+	return false;
+}
+
 // Walls, drops and pavements along "way". Shortens the free distance.
 static void
 CheckMap(CVehicle *car, const Body &body, Arc &c, float dir)
@@ -243,6 +374,11 @@ CheckMap(CVehicle *car, const Body &body, Arc &c, float dir)
 	CColPoint point;
 	CEntity *entity = nil;
 	int step = dir > 0.0f ? 3 : 2;
+	// Ordinary traffic treats grass and sand like a wall, police after somebody and the
+	// events don't care. Who is on it already may drive off it.
+	bool keepOff = car->AutoPilot.m_nCarMission == MISSION_CRUISE && car->VehicleCreatedBy == RANDOM_VEHICLE
+		&& !car->m_bSirenOrAlarm && !IsTowTruck(car) && !InEvent(car)
+		&& !OnSoftGround(way[0], body, 1.0f, z) && !OnSoftGround(way[0], body, -1.0f, z);
 	for (int s = 0; s < last; s += step) {
 		int e = Min(s + step, last);
 		const Pose &a = way[s], &b = way[e];
@@ -256,6 +392,11 @@ CheckMap(CVehicle *car, const Body &body, Arc &c, float dir)
 		float next = point.point.z;
 		if (OffRoadSurface(point.surfaceB))
 			c.cost += 1.5f;
+		if (keepOff && OnSoftGround(b, body, dir, next)) {
+			c.free = s;
+			c.hit = -2;
+			break;
+		}
 		// the front of the truck, middle and both sides
 		float nose = dir * body.length + body.middle;
 		for (int side = -1; side <= 1; side++) {
@@ -282,6 +423,28 @@ CheckMap(CVehicle *car, const Body &body, Arc &c, float dir)
 			break;
 		z = next;
 	}
+}
+
+// Nothing in the way? Then no curve has to be picked, he steers gently for where he wants
+// to go. Picking the best one ten times a second made him jerk the wheel left and right.
+static bool
+ClearAhead(CVehicle *car, const Pose &from, const Body &body, float goal, float speed, int length, const Pilot &pilot, Arc &c)
+{
+	if (Abs(CGeneral::LimitRadianAngle(from.h - goal)) > 0.8f)
+		return false;
+	c.fixed = false;
+	c.steer = c.shift = 0.0f;
+	c.look = Clamp(speed * 1.5f, 12.0f, 22.0f);
+	// only what is near counts: something far off is no reason to jerk the wheel yet
+	int reach = Min(length, (int)(speed * 1.5f) + 6);
+	TryCurve(from, body, goal, speed, reach, c, pilot);
+	if (c.hit != -1)
+		return false;
+	CheckMap(car, body, c, 1.0f);
+	if (c.hit != -1)
+		return false;
+	c.free = length;
+	return true;
 }
 
 static Arc
@@ -330,12 +493,15 @@ static int
 BackRoom(const Pose &from, const Body &body, float steer, int length)
 {
 	Pose p = from;
+	float into[PILOT_BLOCKS];
+	FindTouched(from, body, into);
 	way[0] = p;
 	for (int s = 1; s <= length; s++) {
 		Roll(p, steer, -1.0f);
 		way[s] = p;
 		for (int i = 0; i < numBlocks; i++)
-			if (Touches(p, body.length, body.width, body.middle, blocks[i], Min(s / 2.0f, 2.5f), Min(0.35f, s * 0.1f - 0.15f)))
+			if (Touches(p, body.length, body.width, body.middle, blocks[i], Min(s / 2.0f, 2.5f), Min(0.35f, s * 0.1f - 0.15f))
+				&& (into[i] < 0.0f || Inside(p, body, blocks[i]) > into[i] + 0.03f))
 				return s - 1;
 	}
 	return length;
@@ -665,7 +831,9 @@ PilotSteer(CVehicle *car, float goal, float &angle)
 			length = Clamp((int)left, 4, length);
 			if (Abs(CGeneral::LimitRadianAngle(here.h - goal)) > 1.9f)
 				length = Min(length, 9); // turning round needs little of the road
-			Arc best = BestCurve(car, here, body, goal, ahead, length, pilot, true);
+			Arc best;
+			if (IsTowTruck(car) || !ClearAhead(car, here, body, goal, ahead, length, pilot, best))
+				best = BestCurve(car, here, body, goal, ahead, length, pilot, true);
 			pilot.steer = best.first;
 			pilot.shift = best.shift;
 			// able to stop before whatever ends it, and slow enough for the bend

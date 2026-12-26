@@ -328,7 +328,7 @@ ChaseSpot(CVehicle *car, CVector &spot, float &fast)
 	Pilot &pilot = *PilotOf(car);
 	CVehicle *target = nil;
 	CVector goal;
-	bool close = false, flees = false;
+	bool close = false, flees = false, seeks = false;
 	switch (mission) {
 	case MISSION_RAMPLAYER_CLOSE:
 	case MISSION_BLOCKPLAYER_CLOSE:
@@ -347,6 +347,14 @@ ChaseSpot(CVehicle *car, CVector &spot, float &fast)
 		if (!target)
 			return false;
 		goal = target->GetPosition();
+		break;
+	case MISSION_GOTOCOORDS:
+	case MISSION_GOTOCOORDS_STRAIGHT:
+		// looking for you, see SmartSearch.inl
+		if (!car->bIsLawEnforcer || car->VehicleCreatedBy != RANDOM_VEHICLE || !CopSight::IsLost())
+			return false;
+		goal = car->AutoPilot.m_vecDestinationCoors;
+		seeks = true;
 		break;
 	case MISSION_CRUISE:
 		if (pilot.home)
@@ -442,7 +450,7 @@ ChaseSpot(CVehicle *car, CVector &spot, float &fast)
 	if (c.how == CHASE_DIRECT && close)
 		return false;
 	// you are on foot and somewhere cars don't get to
-	if (!target && !flees && !pilot.home && c.how == CHASE_ROUTE && c.at == c.points - 1 && (c.spot - pos).Magnitude2D() < 9.0f
+	if (!target && !flees && !seeks && !pilot.home && c.how == CHASE_ROUTE && c.at == c.points - 1 && (c.spot - pos).Magnitude2D() < 9.0f
 		&& (goal - pos).Magnitude2D() < 45.0f && car->bIsLawEnforcer) {
 		CCarAI::TellOccupantsToLeaveCar(car);
 		car->AutoPilot.m_nCruiseSpeed = 0;

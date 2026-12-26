@@ -5,6 +5,10 @@
 #include "AnimBlendAssociation.h"
 #include "Automobile.h"
 #include "Bike.h"
+#include "Building.h"
+#include "Game.h"
+#include "Draw.h"
+#include "Timecycle.h"
 #include "ModelInfo.h"
 #include "Streaming.h"
 #include "RpAnimBlend.h"
@@ -26,6 +30,7 @@
 #include "Script.h"
 #include "Timer.h"
 #include "Vehicle.h"
+#include "VisibilityPlugins.h"
 #include "Hud.h"
 #include "Messages.h"
 #include "Object.h"
@@ -78,6 +83,12 @@ bool SmartWalking = true;
 bool Breakdowns = true;
 bool TrafficStops = true;
 bool TaxiPickups = true;
+bool LostSearch = true;
+bool DailyRhythm = true;
+bool Flats = true;
+bool Workplaces = true;
+bool FlatJump = true;
+bool FlatWindows = true;
 int32 CrewKey = 'G';
 
 // in SmartWorld.inl
@@ -86,6 +97,9 @@ static void ResetWorld(void);
 static bool InQueue(CPed *ped);
 static bool InBeach(CPed *ped);
 static bool InRoadside(CPed *ped);
+static bool InNight(CPed *ped);
+static bool NightSpot(void);
+static float RushHour(bool cars);
 static void CrewOnDamage(CPed *victim, CPed *attacker);
 static void DismissCrew(void);
 
@@ -120,7 +134,11 @@ struct Brain {
 	uint8 shelter;      // SHELTER_*
 	uint32 shelterUntil;
 	CVector shelterPos;
+	uint8 drunk;        // 0 not decided, 1 no, 2 yes
+	uint32 stumble;
 };
+
+static void UpdateDrunk(CPed *ped, Brain &b, uint32 now);
 
 static Brain brains[NUMPEDS];
 static uint32 nextTick;
@@ -1017,12 +1035,24 @@ PedDensity(void)
 	// nobody walks about in a hurricane, quieter streets in the small hours
 	// (few enough with the rain on top, some must be left to look for shelter)
 	float density = 1.0f - 0.4f * HurricaneStrength();
+	if (DailyRhythm && !CGame::IsInInterior()) {
+		if (NightSpot())
+			return density;
+		// what the clock adds must not fill up the last places
+		float hour = RushHour(false);
+		return hour > 1.0f && FreePedSlots() < 30 ? density : density * hour;
+	}
 	if (CityRoutines && CClock::GetHours() >= 1 && CClock::GetHours() < 5)
 		density = Min(density, 0.6f);
 	return density;
 }
 
 // ------------------------------------------------------------- frame
+
+static void UpdateRooms(uint32 now);
+static void UpdateNumber(uint32 now);
+static void UpdateBank(uint32 now);
+static void LeaveRooms(void);
 
 void
 Update(void)
@@ -1035,8 +1065,12 @@ Update(void)
 		nextTick = 0;
 		DropCall();
 		ResetWorld();
+		LeaveRooms();
 	}
 	lastNow = now;
+	UpdateNumber(now);
+	UpdateBank(now);
+	UpdateRooms(now);
 
 	CPlayerPed *player = FindPlayerPed();
 	if (!Enabled || !player || !player->m_pWanted || CReplay::IsPlayingBack() || CCutsceneMgr::IsRunning()) {
@@ -1067,10 +1101,11 @@ Update(void)
 		if (InBeach(ped) || InRoadside(ped))
 			continue;
 		// people in a queue only react to danger
-		if (InQueue(ped)) {
+		if (InQueue(ped) || InNight(ped)) {
 			UpdatePanic(ped, b, now);
 			continue;
 		}
+		UpdateDrunk(ped, b, now);
 		UpdateBackup(ped, b, now);
 		UpdateTurf(ped, b, now);
 		UpdatePanic(ped, b, now);

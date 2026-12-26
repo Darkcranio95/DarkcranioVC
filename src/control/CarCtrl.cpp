@@ -144,7 +144,7 @@ CCarCtrl::GenerateOneRandomCar()
 	pPlayer->m_nTrafficMultiplier = pPlayer->m_fRoadDensity * zone.carDensity;
 	if (NumRandomCars >= pPlayer->m_nTrafficMultiplier * CarDensityMultiplier * CIniFile::CarNumberMultiplier * TRAFFIC_MULTIPLIER * SmartAI::TrafficDensity())
 		return;
-	if (NumFiretrucksOnDuty + NumAmbulancesOnDuty + NumParkedCars + NumMissionCars + NumLawEnforcerCars + NumRandomCars >= MaxNumberOfCarsInUse)
+	if (NumFiretrucksOnDuty + NumAmbulancesOnDuty + NumParkedCars + NumMissionCars + NumLawEnforcerCars + NumRandomCars >= MaxNumberOfCarsInUse * Max(1.0f, SmartAI::TrafficDensity()) + SmartAI::StandingTaxis())
 		return;
 	CWanted* pWanted = pPlayer->m_pPed->m_pWanted;
 	int carClass;

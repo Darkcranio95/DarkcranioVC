@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 #include "Camera.h"
 #include "CarCtrl.h"
 #include "CopPed.h"
@@ -2011,7 +2012,9 @@ CWorld::Process(void)
 				if (movingEnt->IsObject())
 					RpAnimBlendClumpUpdateAnimations(movingEnt->GetClump(), CTimer::GetTimeStepNonClippedInSeconds());
 				else {
-					if (!movingEnt->bOffscreen)
+					if (SmartAI::NearWindows(movingEnt)) // or they are a heap of bones the first time they come into sight
+						movingEnt->bOffscreen = false;
+					else if (!movingEnt->bOffscreen)
 						movingEnt->bOffscreen = !movingEnt->GetIsOnScreen();
 					RpAnimBlendClumpUpdateAnimations(movingEnt->GetClump(), CTimer::GetTimeStepInSeconds(), !movingEnt->bOffscreen);
 				}

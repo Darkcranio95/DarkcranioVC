@@ -1,4 +1,5 @@
 #include "common.h"
+#include "SmartAI.h"
 
 #include "main.h"
 #include "Entity.h"
@@ -299,7 +300,7 @@ COcclusion::ProcessBeforeRendering(void)
 		return;
 #endif
 
-	if (CGame::currArea != AREA_MAIN_MAP)
+	if (CGame::currArea != AREA_MAIN_MAP || SmartAI::viewPass != SmartAI::VIEW_NONE)
 		return;
 
 	if (ListWalkThroughFA == -1) {

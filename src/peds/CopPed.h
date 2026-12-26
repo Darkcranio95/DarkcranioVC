@@ -60,6 +60,12 @@ namespace CopSight
 	bool IsLost(void);              // nobody has seen the player for a while
 	CVector PlayerCoors(void);      // real position, or the last seen one
 	CVector SearchPoint(int seed);  // a spot to check around the last seen one
+	struct Sighting {
+		CVector at, speed;
+		uint32 since;
+		bool byCar;
+	};
+	bool LastSeen(Sighting &seen);  // false: they still see him
 }
 
 #endif // __GTA_COPPED_H__

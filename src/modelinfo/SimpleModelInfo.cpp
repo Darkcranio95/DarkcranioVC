@@ -1,4 +1,5 @@
 #include "common.h"
+#include <ctype.h>
 
 #include "General.h"
 #include "Camera.h"
@@ -6,6 +7,7 @@
 #include "ModelInfo.h"
 #include "AnimManager.h"
 #include "custompipes.h"
+#include "RwHelper.h"
 
 void
 CSimpleModelInfo::DeleteRwObject(void)
@@ -73,9 +75,131 @@ CSimpleModelInfo::Init(void)
 	m_isArtistGlass   = 0;
 }
 
+#ifdef LIBRW
+// Some fences on the map have their wire on one side only, and are gone when you walk round them.
+// They get the other side here: the same triangles once more, turned round.
+static bool
+IsWire(RpMaterial *material)
+{
+	static const char *names[] = { "fence", "fnce", "wire", "mesh", "rail", "barb", "chainlink" };
+	static const char *solid[] = { "trailer", "barber", "window", "winmesh", "railwin", "wood", "wud", "_wd", "post", "wall" };
+	RwTexture *tex = RpMaterialGetTexture(material);
+	if(tex == nil)
+		return false;
+	char name[33];
+	int len;
+	for(len = 0; len < 32 && RwTextureGetName(tex)[len]; len++)
+		name[len] = tolower((uint8)RwTextureGetName(tex)[len]);
+	name[len] = '\0';
+	// solid ones have a back of their own or none to be seen
+	for(int i = 0; i < ARRAY_SIZE(solid); i++)
+		if(strstr(name, solid[i]))
+			return false;
+	for(int i = 0; i < ARRAY_SIZE(names); i++)
+		if(strstr(name, names[i]))
+			return true;
+	return false;
+}
+
+// is more than a bit of it without a back?
+static bool
+IsOneSided(rw::Geometry *geo, int material)
+{
+	const rw::V3d *verts = geo->morphTargets[0].vertices;
+	int all = 0, single = 0;
+	for(int i = 0; i < geo->numTriangles && all < 300; i++){
+		if(geo->triangles[i].matId != material)
+			continue;
+		const uint16 *a = geo->triangles[i].v;
+		CVector a0(verts[a[0]]), an = CrossProduct(CVector(verts[a[1]]) - a0, CVector(verts[a[2]]) - a0);
+		CVector am = (a0 + CVector(verts[a[1]]) + CVector(verts[a[2]])) * (1.0f/3.0f);
+		float size = an.Magnitude();
+		if(size < 0.0001f)
+			continue;
+		an *= 1.0f/size;
+		float reach = Sqrt(size)*1.2f + 0.3f;
+		bool back = false;
+		for(int j = 0; j < geo->numTriangles && !back; j++){
+			if(geo->triangles[j].matId != material)
+				continue;
+			const uint16 *b = geo->triangles[j].v;
+			CVector b0(verts[b[0]]), bn = CrossProduct(CVector(verts[b[1]]) - b0, CVector(verts[b[2]]) - b0);
+			CVector d = (b0 + CVector(verts[b[1]]) + CVector(verts[b[2]])) * (1.0f/3.0f) - am;
+			back = DotProduct(an, bn) < -0.95f*bn.Magnitude() && Abs(DotProduct(d, an)) < 0.12f && d.MagnitudeSqr() < SQR(reach);
+		}
+		all++;
+		if(!back)
+			single++;
+	}
+	return single*4 > all;
+}
+
+static void
+GiveWireABack(RpGeometry *geometry)
+{
+	rw::Geometry *geo = geometry;
+	rw::MeshHeader *old = geo->meshHeader;
+	if(geo->flags & rw::Geometry::NATIVE || old == nil || geo->numMorphTargets < 1 || geo->morphTargets[0].vertices == nil)
+		return;
+	bool strips = old->flags == rw::MeshHeader::TRISTRIP;
+	bool twice[64];
+	uint32 total = 0;
+	bool any = false;
+	if(old->numMeshes > ARRAY_SIZE(twice))
+		return;
+	rw::Mesh *from = old->getMeshes();
+	for(int i = 0; i < old->numMeshes; i++){
+		twice[i] = from[i].numIndices >= 3 && from[i].material && IsWire(from[i].material) &&
+			IsOneSided(geo, geo->matList.findIndex(from[i].material));
+		any = any || twice[i];
+		total += from[i].numIndices;
+		if(twice[i])
+			total += from[i].numIndices + (strips ? 3 : 0);
+	}
+	if(!any)
+		return;
+	geo->meshHeader = nil;
+	rw::MeshHeader *header = geo->allocateMeshes(old->numMeshes, total, 0);
+	header->flags = old->flags;
+	rw::Mesh *to = header->getMeshes();
+	uint16 *next = to[0].indices;
+	total = 0;
+	for(int i = 0; i < old->numMeshes; i++){
+		const uint16 *src = from[i].indices;
+		uint32 n = from[i].numIndices, num = n;
+		to[i].material = from[i].material;
+		to[i].indices = next;
+		memcpy(next, src, n*sizeof(uint16));
+		if(twice[i] && strips){
+			// joined on, from an odd place, so it winds the other way
+			next[num++] = src[n-1];
+			next[num++] = src[0];
+			if((num & 1) == 0)
+				next[num++] = src[0];
+			memcpy(&next[num], src, n*sizeof(uint16));
+			num += n;
+		}else if(twice[i])
+			for(uint32 j = 0; j + 2 < n; j += 3){
+				next[num++] = src[j];
+				next[num++] = src[j+2];
+				next[num++] = src[j+1];
+			}
+		to[i].numIndices = num;
+		next += num;
+		total += num;
+	}
+	header->totalIndices = total;
+	RwFree(old);
+}
+#endif
+
 void
 CSimpleModelInfo::SetAtomic(int n, RpAtomic *atomic)
 {
+#ifdef LIBRW
+	if(gBackfaceCulling)
+		GiveWireABack(RpAtomicGetGeometry(atomic));
+#endif
 	AddTexDictionaryRef();
 	m_atomics[n] = atomic;
 	if(GetAnimFileIndex() != -1)

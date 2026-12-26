@@ -37,6 +37,7 @@
 #include "Streaming.h"
 #include "PathFind.h"
 #include "Wanted.h"
+#include "SmartAI.h"
 #include "WaterLevel.h"
 #include "General.h"
 #include "Fluff.h"
@@ -1882,6 +1883,7 @@ void CPad::UpdatePads(void)
 	OldKeyState = NewKeyState;
 	NewKeyState = TempKeyState;
 #endif
+	SmartAI::TypeNumber(NewKeyState, FrontEndMenuManager.m_bMenuActive);
 
 #ifdef DETECT_PAD_INPUT_SWITCH
 #ifdef IMPROVED_MENU_AND_INPUT

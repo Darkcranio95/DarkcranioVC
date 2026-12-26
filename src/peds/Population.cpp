@@ -574,7 +574,7 @@ CPopulation::AddToPopulation(float minDist, float maxDist, float minDistOffScree
 	// Yeah, float
 	float maxPossiblePedsForArea = (zoneInfo.pedDensity + zoneInfo.carDensity) * playerInfo->m_fRoadDensity * PedDensityMultiplier
 		* CIniFile::PedNumberMultiplier * missionAndWeatherMult * SmartAI::PedDensity();
-	maxPossiblePedsForArea = Min(maxPossiblePedsForArea, selectedMaxPeds);
+	maxPossiblePedsForArea = Min(maxPossiblePedsForArea, selectedMaxPeds * Max(1.0f, SmartAI::PedDensity()));
 
 	// drivers are peds too, but they must not take the places of pedestrians
 	int numDrivers = 0;

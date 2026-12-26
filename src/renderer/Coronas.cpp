@@ -247,6 +247,9 @@ static RwIm2DVertex vertexbufferX[2];
 void
 CCoronas::Render(void)
 {
+	if(SmartAI::viewPass == SmartAI::VIEW_ROOM)
+		return;	// drawn with the city already
+
 	int i, j;
 	int screenw, screenh;
 
@@ -442,6 +445,9 @@ CCoronas::Render(void)
 void
 CCoronas::RenderReflections(void)
 {
+	if(SmartAI::viewPass == SmartAI::VIEW_ROOM)
+		return;
+
 	int i;
 	CColPoint point;
 	CEntity *entity;
@@ -535,6 +541,9 @@ CCoronas::RenderReflections(void)
 void
 CCoronas::RenderSunReflection(void)
 {
+	if(SmartAI::viewPass == SmartAI::VIEW_ROOM)
+		return;
+
 	float sunZDir = CTimeCycle::GetSunDirection().z;
 	if(sunZDir > -0.05f){
 		float intensity = (0.3f - Abs(sunZDir - 0.25f))/0.3f *

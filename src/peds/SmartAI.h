@@ -10,6 +10,8 @@ class CCopPed;
 class CVehicle;
 class CEntity;
 
+class CKeyboardState;
+
 namespace SmartAI
 {
 	extern bool Enabled;        // master switch, menu "Smarter AI"
@@ -37,6 +39,12 @@ namespace SmartAI
 	extern bool Breakdowns;     // a car smokes, pulls over, gets towed
 	extern bool TrafficStops;   // police pull somebody over
 	extern bool TaxiPickups;    // people wave down taxis
+	extern bool DailyRhythm;    // rush hour, drunks at night, people and taxis outside the clubs
+	extern bool Flats;          // homes you can walk into, built from the game's own furniture
+	extern bool Workplaces;     // offices, warehouses, shops and cafes, the same way
+	extern bool FlatJump;       // numpad * and a number: into that flat
+	extern bool FlatWindows;    // the city can be seen out of their windows, drawn a second time for it
+	extern bool LostSearch;     // police who lost you look into alleys and behind parked cars
 	extern int32 CrewKey;       // key code, also shown in the help text
 
 	void Update(void);                                   // once per game frame
@@ -47,6 +55,7 @@ namespace SmartAI
 	bool InterceptSpot(CVehicle *car, CVector &spot);    // true: drive there instead
 	float PedDensity(void);
 	float TrafficDensity(void);
+	int StandingTaxis(void);    // they must not take the places of the traffic
 
 	bool IsCrew(CPed *ped);
 	bool BusyOnFoot(CPed *cop); // keep this officer out of his car for now
@@ -77,7 +86,11 @@ namespace SmartAI
 	float JunctionSpeed(CVehicle *car, float speed); // keeps junctions clear
 	bool Hopeless(CVehicle *car); // stuck for good, may go once nobody looks
 	bool GoesFirst(CVehicle *car, CVehicle *other); // two that wait for each other: is it his turn?
+	int SearchOnFoot(CPed *cop, CVector &spot);  // how fast there, PEDMOVE_NONE: does not know either
+	bool SearchByCar(CVehicle *car, CVector &spot);
+	bool SearchGetsOut(CVehicle *car);
 	bool ChaseSpot(CVehicle *car, CVector &spot, float &fast); // true: a chaser heads for that instead
+	bool PostStands(CEntity *car, CEntity *post);        // ordinary traffic doesn't knock it over
 	void PilotTakesOver(CVehicle *car);
 	void PilotPedals(CVehicle *car, float &gas, float &brake, bool &handbrake);
 	bool Ghost(CEntity *a, CEntity *b); // tow truck and towed car pass through traffic
@@ -100,6 +113,29 @@ namespace SmartAI
 	void TrafficStopNow(void);                           // debug menu
 	void BreakdownNow(void);                             // debug menu
 	void TaxiNow(void);                                  // debug menu
+	void RoomTest(void);                                 // debug menu
+	bool RoomToJump(CPed *ped);
+	void KeepCameraIn(CVector &pos);
+	void NextDoor(void);                                 // debug menu
+	extern int debugMission;                             // started from the debug menu
+	void OpenBank(void);                                 // debug menu
+	void TypeNumber(CKeyboardState &keys, bool menu);    // numpad * and the number of a flat
+
+	// A flat hangs high above its door. Out of its windows the city is drawn as from the ground.
+	enum { VIEW_NONE, VIEW_CITY, VIEW_ROOM };
+	extern int viewPass;                                 // what is being drawn right now
+	extern float cityBelow;                              // how far down the street is, 0 not in a flat
+	bool SeenOutside(const CVector &center, float radius); // through the windows of a flat
+	bool NearWindows(CEntity *entity);
+	struct ViewRect { float x0, x1, z0, z1; };           // of the picture, m along GetRight and GetUp 1 m ahead
+	extern ViewRect viewRect;                            // VIEW_CITY: only this much is drawn
+	int OpenViews(bool canCut);                          // how many times to draw it, 0: no window in sight
+	void OpenView(int number);
+	#define VIEW_CUTS 5
+	void ViewCuts(CVector *normals, float *ahead);       // VIEW_CITY: the glass and then its four edges
+	void CloseViews(void);
+	void ViewEdges(CVector &left, CVector &right);
+	bool Unseen(CEntity *entity);                        // not part of what is being drawn
 	void StartHurricane(void);                           // debug menu
 	void StopHurricane(void);
 }

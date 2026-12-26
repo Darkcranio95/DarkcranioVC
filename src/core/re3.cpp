@@ -676,6 +676,12 @@ bool LoadINISettings()
 	ReadIniIfExists("SmartAI", "Breakdowns", &SmartAI::Breakdowns);
 	ReadIniIfExists("SmartAI", "TrafficStops", &SmartAI::TrafficStops);
 	ReadIniIfExists("SmartAI", "TaxiPickups", &SmartAI::TaxiPickups);
+	ReadIniIfExists("SmartAI", "LostSearch", &SmartAI::LostSearch);
+	ReadIniIfExists("SmartAI", "DailyRhythm", &SmartAI::DailyRhythm);
+	ReadIniIfExists("SmartAI", "Flats", &SmartAI::Flats);
+	ReadIniIfExists("SmartAI", "Workplaces", &SmartAI::Workplaces);
+	ReadIniIfExists("SmartAI", "FlatWindows", &SmartAI::FlatWindows);
+	ReadIniIfExists("SmartAI", "FlatJump", &SmartAI::FlatJump);
 	ReadIniIfExists("SmartAI", "CrewKey", &SmartAI::CrewKey);
 	if (SmartAI::CrewKey < '0' || SmartAI::CrewKey > 'Z')
 		SmartAI::CrewKey = 'G';
@@ -866,6 +872,12 @@ void SaveINISettings()
 	StoreIni("SmartAI", "Breakdowns", SmartAI::Breakdowns);
 	StoreIni("SmartAI", "TrafficStops", SmartAI::TrafficStops);
 	StoreIni("SmartAI", "TaxiPickups", SmartAI::TaxiPickups);
+	StoreIni("SmartAI", "LostSearch", SmartAI::LostSearch);
+	StoreIni("SmartAI", "DailyRhythm", SmartAI::DailyRhythm);
+	StoreIni("SmartAI", "Flats", SmartAI::Flats);
+	StoreIni("SmartAI", "Workplaces", SmartAI::Workplaces);
+	StoreIni("SmartAI", "FlatWindows", SmartAI::FlatWindows);
+	StoreIni("SmartAI", "FlatJump", SmartAI::FlatJump);
 	StoreIni("SmartAI", "CrewKey", SmartAI::CrewKey);
 #endif
 #ifdef FIRING_AND_AIMING
@@ -1043,6 +1055,7 @@ int8 nextMissionToSwitch = 0;
 static void
 SwitchToMission(void)
 {
+	SmartAI::debugMission = nextMissionToSwitch;
 	CTheScripts::SwitchToMission(nextMissionToSwitch);
 }
 #endif
@@ -1216,6 +1229,8 @@ DebugMenuPopulate(void)
 		DebugMenuAddCmd("Spawn", "Breakdown (nearby car)", SmartAI::BreakdownNow);
 		DebugMenuAddCmd("Spawn", "Traffic stop (nearby car)", SmartAI::TrafficStopNow);
 		DebugMenuAddCmd("Spawn", "Taxi pickup (nearby)", SmartAI::TaxiNow);
+		DebugMenuAddCmd("Spawn", "Room test: next one (in and out)", SmartAI::RoomTest);
+		DebugMenuAddCmd("Spawn", "Next door (takes you there)", SmartAI::NextDoor);
 
 		// places for later features: pick the type, stand there facing the right way, save
 		static int8 spotType;
@@ -1417,6 +1432,7 @@ extern bool gbRenderWorld2;
 		missionEntry = DebugMenuAddVar("Game", "Select mission", &nextMissionToSwitch, nil, 1, 0, ARRAY_SIZE(missions) - 1, missions);
 		DebugMenuEntrySetWrap(missionEntry, true);
 		DebugMenuAddCmd("Game", "Start selected mission ", SwitchToMission);
+		DebugMenuAddCmd("Game", "Open the bank (as after The Job)", SmartAI::OpenBank);
 #endif
 		extern bool PrintDebugCode;
 		extern int16 DebugCamMode;

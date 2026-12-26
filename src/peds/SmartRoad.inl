@@ -1250,12 +1250,14 @@ UpdateSpeeders(uint32 now)
 	}
 }
 
+static bool InRank(int32 handle); // SmartNight.inl
+
 // is one of the events using this car?
 static bool
 InEvent(CVehicle *car)
 {
 	int32 handle = CPools::GetVehiclePool()->GetIndex(car);
-	if ((road.stage != RD_IDLE && (road.car == handle || road.police == handle)) || cab.taxi == handle
+	if ((road.stage != RD_IDLE && (road.car == handle || road.police == handle)) || cab.taxi == handle || InRank(handle)
 		|| (crime.kind != CRIME_IDLE && (crime.car == handle || crime.police == handle))
 		|| (accident.stage != ACC_NONE && (accident.car[0] == handle || accident.car[1] == handle)))
 		return true;
@@ -1856,6 +1858,12 @@ BeginPass(CVehicle *car, Pilot &pilot, CVehicle *other, uint32 now)
 	pilot.blocked = 0;
 	pilot.rolled = pilot.next = now;
 	pilot.was = car->GetPosition();
+	if (other == car) {
+		if ((pilot.was - pilot.triedAt).MagnitudeSqr2D() > sq(15.0f))
+			pilot.tries = 0;
+		if (pilot.tries++ == 0)
+			pilot.triedAt = pilot.was;
+	}
 	pilot.oldSpeed = car->AutoPilot.m_nCruiseSpeed;
 	car->AutoPilot.m_nCruiseSpeed = Clamp(car->AutoPilot.m_nCruiseSpeed, 6, 10);
 	car->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
@@ -2126,8 +2134,12 @@ PassBlockage(uint32 now)
 bool
 Hopeless(CVehicle *car)
 {
-	return SmartDriving && Enabled && car->VehicleCreatedBy == RANDOM_VEHICLE && PilotOf(car)->why == WHY_NO_WAY
-		&& StandsFor(car, CTimer::GetTimeInMilliseconds()) > 12000;
+	if (!SmartDriving || !Enabled || car->VehicleCreatedBy != RANDOM_VEHICLE)
+		return false;
+	Pilot &pilot = *PilotOf(car);
+	// a truck too long for the corner gets nowhere either, back and forth all the time
+	return pilot.why == WHY_NO_WAY && StandsFor(car, CTimer::GetTimeInMilliseconds()) > 12000
+		|| pilot.tries >= 3 && (car->GetPosition() - pilot.triedAt).MagnitudeSqr2D() < sq(15.0f);
 }
 
 // debug menu: writes what the cars around you are up to into carcheck.txt

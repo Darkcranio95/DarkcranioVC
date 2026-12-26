@@ -29,6 +29,7 @@
 #include "Streaming.h"
 #include "Replay.h"
 #include "main.h"
+#include "SmartAI.h"
 #include "ColStore.h"
 #include "DMAudio.h"
 #include "Script.h"
@@ -342,7 +343,7 @@ CStreaming::Update(void)
 		return;
 
 	LoadBigBuildingsWhenNeeded();
-	if(!ms_disableStreaming && TheCamera.GetPosition().z < 55.0f)
+	if(!ms_disableStreaming && TheCamera.GetPosition().z - SmartAI::cityBelow < 55.0f) // the street is out of the window
 		AddModelsToRequestList(TheCamera.GetPosition(), 0);
 
 	DeleteFarAwayRwObjects(TheCamera.GetPosition());

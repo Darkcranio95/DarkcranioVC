@@ -279,7 +279,8 @@ TrafficDensity(void)
 	CPlayerPed *player = FindPlayerPed();
 	if (!player || player->m_pWanted->GetWantedLevel() > 1)
 		return 1.0f;
-	return 1.0f - 0.6f * StormEffect();
+	float density = 1.0f - 0.6f * StormEffect();
+	return DailyRhythm && Enabled && !CTheScripts::IsPlayerOnAMission() ? density * RushHour(true) : density;
 }
 
 bool
@@ -3230,7 +3231,38 @@ UpdateBeach(uint32 now)
 
 #include "SmartRoad.inl"
 #include "SmartChase.inl"
+
+// Lamp posts and traffic lights stay up when ordinary traffic runs into them, and when
+// both cars of an event with cops do: a police chase or a traffic stop. You, tow trucks
+// and the other events still knock them down.
+bool
+PostStands(CEntity *car, CEntity *thing)
+{
+	if (!Enabled || !SmartDriving || !car->IsVehicle() || !thing->IsObject())
+		return false;
+	int mi = thing->GetModelIndex();
+	if (mi != MI_TRAFFICLIGHTS && mi != MI_TRAFFICLIGHTS_VERTICAL && mi != MI_TRAFFICLIGHTS_MIAMI
+		&& mi != MI_TRAFFICLIGHTS_TWOVERTICAL && mi != MI_SINGLESTREETLIGHTS1 && mi != MI_SINGLESTREETLIGHTS2
+		&& mi != MI_SINGLESTREETLIGHTS3 && mi != MI_DOUBLESTREETLIGHTS && mi != MI_STREETLAMP1 && mi != MI_STREETLAMP2)
+		return false;
+	// one that is down or broken already is just something lying there
+	if (((CObject*)thing)->bHasBeenDamaged || thing->GetUp().z < 0.9f)
+		return false;
+	CVehicle *v = (CVehicle*)car;
+	if (!v->pDriver || v->pDriver->IsPlayer() || IsTowTruck(v)
+		|| (v->GetStatus() != STATUS_SIMPLE && v->GetStatus() != STATUS_PHYSICS))
+		return false;
+	int32 handle = CPools::GetVehiclePool()->GetIndex(v);
+	if ((crime.kind == CRIME_CHASE && (handle == crime.car || handle == crime.police))
+		|| (road.stage != RD_IDLE && road.stop && (handle == road.car || handle == road.police)))
+		return true;
+	return v->VehicleCreatedBy == RANDOM_VEHICLE && v->AutoPilot.m_nCarMission == MISSION_CRUISE
+		&& !IsChasing(v) && !InEvent(v) && !IsCrewCar(v);
+}
 #include "SmartWalk.inl"
+#include "SmartSearch.inl"
+#include "SmartNight.inl"
+#include "SmartRooms.inl"
 
 bool
 KeepPed(CPed *ped)
@@ -3246,6 +3278,8 @@ KeepPed(CPed *ped)
 		&& (ped->GetPosition() - FindPlayerCoors()).MagnitudeSqr() < sq(220.0f))
 		return true;
 	if (InQueue(ped) && (ped->GetPosition() - FindPlayerCoors()).MagnitudeSqr() < sq(100.0f))
+		return true;
+	if (InNight(ped) && (ped->GetPosition() - FindPlayerCoors()).MagnitudeSqr() < sq(110.0f))
 		return true;
 	if (InBeach(ped) && (ped->GetPosition() - FindPlayerCoors()).MagnitudeSqr() < sq(90.0f))
 		return true;
@@ -3281,6 +3315,7 @@ ResetWorld(void)
 	ResetBeach();
 	ResetRoadside();
 	ResetWalking();
+	ResetNight();
 }
 
 static void
@@ -3296,6 +3331,7 @@ UpdateWorld(uint32 now, bool tick)
 	UpdateTow(now);
 	UpdateRoadside(now);
 	UpdateWalking();
+	UpdateNight(now, tick);
 
 	// collisions are only known for one frame
 	if (crime.kind == CRIME_CHASE && FindPlayerVehicle()) {
