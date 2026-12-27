@@ -191,6 +191,40 @@ GiveWireABack(RpGeometry *geometry)
 	header->totalIndices = total;
 	RwFree(old);
 }
+
+// The pavement before the houses at -1116 -697 in Little Haiti: in the game's own model all
+// its corners sit on one point of the texture, so 25 m of it are one flat colour.
+static void
+FixPavement(RpGeometry *geometry)
+{
+	rw::Geometry *geo = geometry;
+	if(geo->flags & rw::Geometry::NATIVE || geo->numMorphTargets < 1 || geo->morphTargets[0].vertices == nil || geo->numTexCoordSets < 1)
+		return;
+	rw::V3d *verts = geo->morphTargets[0].vertices;
+	rw::TexCoords *uv = geo->texCoords[0];
+	int first = -1;
+	// somebody may have a repaired model
+	for(int pass = 0; pass < 2; pass++)
+		for(int i = 0; i < geo->numTriangles; i++){
+			rw::Material *mat = geo->matList.materials[geo->triangles[i].matId];
+			if(mat->texture == nil || strcasecmp(mat->texture->name, "paveb256") != 0)
+				continue;
+			for(int k = 0; k < 3; k++){
+				int v = geo->triangles[i].v[k];
+				if(first == -1)
+					first = v;
+				if(pass == 0){
+					if(Abs(uv[v].u - uv[first].u) > 0.01f || Abs(uv[v].v - uv[first].v) > 0.01f)
+						return;
+				}else{
+					// 5 m a tile like the pavements around. The first tenth of the texture is a
+					// kerb, the 2 m from the street side to the wall stay clear of that.
+					uv[v].u = 0.95f - (verts[v].x*0.141f - verts[v].y*0.990f + 7.22f)*0.2f;
+					uv[v].v = (verts[v].x*0.990f + verts[v].y*0.141f)*0.2f;
+				}
+			}
+		}
+}
 #endif
 
 void
@@ -199,6 +233,8 @@ CSimpleModelInfo::SetAtomic(int n, RpAtomic *atomic)
 #ifdef LIBRW
 	if(gBackfaceCulling)
 		GiveWireABack(RpAtomicGetGeometry(atomic));
+	if(strcasecmp(m_name, "miamiland180") == 0)
+		FixPavement(RpAtomicGetGeometry(atomic));
 #endif
 	AddTexDictionaryRef();
 	m_atomics[n] = atomic;

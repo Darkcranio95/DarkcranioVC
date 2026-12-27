@@ -491,6 +491,8 @@ PoliceBehind(CVehicle *car)
 static bool
 StartStop(float nearest, float farthest, uint32 now)
 {
+	if (AtJunction(FindPlayerCoors()))
+		return false;
 	if (!CStreaming::HasModelLoaded(MI_POLICE) || !CStreaming::HasModelLoaded(MI_COP)) {
 		CStreaming::RequestModel(MI_POLICE, 0);
 		CStreaming::RequestModel(MI_COP, 0);
@@ -502,7 +504,7 @@ StartStop(float nearest, float farthest, uint32 now)
 	int size = pool->GetSize(), first = CGeneral::GetRandomNumber() % size;
 	for (int n = 0; n < size; n++) {
 		CVehicle *car = pool->GetSlot((first + n) % size);
-		if (!Candidate(car, nearest, farthest))
+		if (!Candidate(car, nearest, farthest) || !OnLongRoad(car))
 			continue;
 		CAutomobile *police = PoliceBehind(car);
 		if (!police)
@@ -1627,6 +1629,89 @@ FindJunctions(void)
 	}
 }
 
+// Where a car after another one makes no trouble. Counted between junctions, in metres.
+#define LONG_AHEAD 100.0f      // free road in front of the speeder
+#define LONG_BEHIND 50.0f      // and behind him, the police car comes from there
+#define LONG_BEND 0.866f       // cosine of the most it may turn on that way
+#define LONG_PLAYER 45.0f      // no junction that close to the player
+
+// Metres from the first node through the second one to the next junction or dead end,
+// no farther than asked for. 0 if the road is too narrow or winds too much.
+static float
+RoadWithoutJunction(int from, int to, float enough)
+{
+	CVector2D first(0.0f, 0.0f);
+	float length = 0.0f;
+	for (int steps = 0; steps < 64; steps++) {
+		CPathNode &a = ThePaths.m_pathNodes[from], &b = ThePaths.m_pathNodes[to];
+		int k = 0;
+		while (k < a.numLinks && ThePaths.ConnectedNode(a.firstLink + k) != to)
+			k++;
+		if (k == a.numLinks)
+			return 0.0f;
+		CCarPathLink &link = ThePaths.m_carPathLinks[ThePaths.m_carPathConnections[a.firstLink + k]];
+		if (link.numLeftLanes + link.numRightLanes < 2)
+			return 0.0f;
+		CVector2D way(b.GetX() - a.GetX(), b.GetY() - a.GetY());
+		float size = way.Magnitude();
+		if (size > 0.1f) {
+			way = way / size;
+			if (steps == 0)
+				first = way;
+			else if (first.x * way.x + first.y * way.y < LONG_BEND)
+				return length;
+		}
+		length += size;
+		if (length >= enough || b.numLinks != 2)
+			return length;
+		int next = ThePaths.ConnectedNode(b.firstLink);
+		if (next == from)
+			next = ThePaths.ConnectedNode(b.firstLink + 1);
+		from = to;
+		to = next;
+	}
+	return length;
+}
+
+// a long, fairly straight road with two lanes or more, and he is well away from both ends
+static bool
+OnLongRoad(CVehicle *car)
+{
+	int nodes[3] = { (int)car->AutoPilot.m_nPrevRouteNode, (int)car->AutoPilot.m_nCurrentRouteNode, (int)car->AutoPilot.m_nNextRouteNode };
+	CVector2D pos(car->GetPosition().x, car->GetPosition().y), fwd(car->GetForward().x, car->GetForward().y);
+	for (int i = 0; i < 2; i++) {
+		int from = nodes[i], to = nodes[i + 1];
+		if (from < 0 || to < 0 || from == to || from >= ThePaths.m_numCarPathNodes || to >= ThePaths.m_numCarPathNodes)
+			continue;
+		CPathNode &a = ThePaths.m_pathNodes[from], &b = ThePaths.m_pathNodes[to];
+		CVector2D way(b.GetX() - a.GetX(), b.GetY() - a.GetY()), d(pos.x - a.GetX(), pos.y - a.GetY());
+		float size = way.Magnitude();
+		if (size < 0.1f)
+			continue;
+		way = way / size;
+		// between these two?
+		float along = d.x * way.x + d.y * way.y;
+		if (along < 0.0f || along > size || Abs(d.x * way.y - d.y * way.x) > 15.0f || fwd.x * way.x + fwd.y * way.y < 0.8f)
+			continue;
+		return RoadWithoutJunction(from, to, LONG_AHEAD + along) >= LONG_AHEAD + along
+			&& RoadWithoutJunction(to, from, LONG_BEHIND + size - along) >= LONG_BEHIND + size - along;
+	}
+	return false;
+}
+
+static bool
+AtJunction(const CVector &pos)
+{
+	if (junctionNodes != ThePaths.m_numCarPathNodes)
+		FindJunctions();
+	for (int i = 0; i < numJunctions; i++) {
+		Junction &j = junctions[i];
+		if (Abs(j.z - pos.z) < 15.0f && sq(j.x - pos.x) + sq(j.y - pos.y) < sq(LONG_PLAYER))
+			return true;
+	}
+	return false;
+}
+
 // Is there a junction on the way from here to there, or at either end?
 static bool
 JunctionBetween(const CVector &from, const CVector &to)
@@ -2244,7 +2329,8 @@ UpdateRoadside(uint32 now)
 				if (made)
 					TowSays(road.askedStop ? "Police after a speeder nearby." : "A car near you is breaking down.", true);
 				else if (now >= road.asked)
-					TowSays("No suitable car in traffic. Stand by a straight road and try again.", true);
+					TowSays(road.askedStop ? "No speeder here. They need a long road without junctions, stand by one and try again."
+						: "No suitable car in traffic. Stand by a straight road and try again.", true);
 				if (made || now >= road.asked)
 					road.asked = 0;
 			}

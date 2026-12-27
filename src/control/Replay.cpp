@@ -51,6 +51,7 @@
 #include "Camera.h"
 #include "Radar.h"
 #include "Fluff.h"
+#include "SmartAI.h"
 #include "WaterCreatures.h"
 
 uint8 CReplay::Mode;
@@ -283,6 +284,11 @@ void CReplay::Update(void)
 	}
 	if (CDraw::FadeValue || !bReplayEnabled)
 		return;
+#ifdef DEBUGMENU
+	// F1 to F3 are the replay's, unless one of them was picked for the debug menu
+	if (SmartAI::DebugMenuKey >= 1 && SmartAI::DebugMenuKey <= 3 && CPad::GetPad(0)->GetFJustDown(SmartAI::DebugMenuKey - 1))
+		return;
+#endif
 	if (Mode == MODE_PLAYBACK){
 		if (CPad::GetPad(0)->GetFJustDown(0))
 			FinishPlayback();

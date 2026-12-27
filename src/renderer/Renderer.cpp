@@ -271,6 +271,9 @@ HighAltitudeStaticMapBucket(CSimpleModelInfo *mi, int32 x, int32 y)
 static bool
 ShouldScanFarStaticMapEntities(void)
 {
+	// out of a window high up: every window would do it again
+	if(SmartAI::viewPass == SmartAI::VIEW_CITY && !SmartAI::HighViewsFar)
+		return false;
 	return TheCamera.GetPosition().z > HIGH_ALTITUDE_STATIC_MAP_RENDER_Z && SmartAI::viewPass != SmartAI::VIEW_ROOM;
 }
 

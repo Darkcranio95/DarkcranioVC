@@ -44,7 +44,14 @@ namespace SmartAI
 	extern bool Workplaces;     // offices, warehouses, shops and cafes, the same way
 	extern bool FlatJump;       // numpad * and a number: into that flat
 	extern bool FlatWindows;    // the city can be seen out of their windows, drawn a second time for it
+	extern bool HighViews;      // flats and offices in towers look out from high up, not from the street
+	extern bool MapPlaceNames;  // the pause menu's map shows the part of the city under the cursor
+	extern bool HighViewsFar;   // and the detailed far map is drawn for them, as when flying: slower
 	extern bool LostSearch;     // police who lost you look into alleys and behind parked cars
+	extern int32 MapKey;        // key code, opens the map of the pause menu, 0 for none
+	extern bool HQRadar;        // radar pictures from models\hqradar.img, if it is there
+	extern bool HQMap;          // map of the pause menu from models\hqmap.txd, if it is there
+	extern int32 DebugMenuKey;  // 1 to 12 for F1 to F12, 0 for Ctrl+M only
 	extern int32 CrewKey;       // key code, also shown in the help text
 
 	void Update(void);                                   // once per game frame
@@ -117,6 +124,7 @@ namespace SmartAI
 	bool RoomToJump(CPed *ped);
 	void KeepCameraIn(CVector &pos);
 	void NextDoor(void);                                 // debug menu
+	void DrawDoorSigns(void);                            // the cones before the flats
 	extern int debugMission;                             // started from the debug menu
 	void OpenBank(void);                                 // debug menu
 	void TypeNumber(CKeyboardState &keys, bool menu);    // numpad * and the number of a flat

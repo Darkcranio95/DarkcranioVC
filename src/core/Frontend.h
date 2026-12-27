@@ -910,6 +910,9 @@ CONTROLLER_DUALSENSE,
 
 	void Initialise();
 	void PrintMap();
+#ifdef MAP_ENHANCEMENTS
+	void PrintPartOfCity(void);
+#endif
 	void SetFrontEndRenderStates();
 	static void CentreMousePointer();
 	void CheckCodesForControls(int);

@@ -929,7 +929,8 @@ static void
 Tables(const RoomDef &room)
 {
 	const HomeStyle &s = *home.style;
-	if (!PayHere(room, 4.2f, false) && !PayHere(room, 3.2f, false))
+	// one counter, also with a second room
+	if (&room == home.rooms && !PayHere(room, 4.2f, false) && !PayHere(room, 3.2f, false))
 		PayHere(room, 2.2f, false);
 	if (s.trade == TRADE_DINER) {
 		// benches along the wall, a table to each

@@ -89,6 +89,13 @@ bool Flats = true;
 bool Workplaces = true;
 bool FlatJump = true;
 bool FlatWindows = true;
+bool HighViews = true;
+bool MapPlaceNames = true;
+bool HighViewsFar = false;
+int32 MapKey = 'M';
+bool HQRadar = true;
+bool HQMap = true;
+int32 DebugMenuKey = 4;
 int32 CrewKey = 'G';
 
 // in SmartWorld.inl
@@ -98,6 +105,8 @@ static bool InQueue(CPed *ped);
 static bool InBeach(CPed *ped);
 static bool InRoadside(CPed *ped);
 static bool InNight(CPed *ped);
+static bool InAccident(CPed *ped);
+static bool DeadlyAccident(void);
 static bool NightSpot(void);
 static float RushHour(bool cars);
 static void CrewOnDamage(CPed *victim, CPed *attacker);
@@ -1099,6 +1108,9 @@ Update(void)
 			continue;
 		// on the beach the game's own reactions are enough
 		if (InBeach(ped) || InRoadside(ped))
+			continue;
+		// he has a body to look at and a car to get back to
+		if (InAccident(ped) && DeadlyAccident())
 			continue;
 		// people in a queue only react to danger
 		if (InQueue(ped) || InNight(ped)) {

@@ -845,12 +845,16 @@ FreeJob(bool emergency)
 	return coming < (emergency ? TOW_COMING_EMERGENCY : TOW_COMING_REGULAR) ? idle : nil;
 }
 
+static bool ComesBackFor(CVehicle *car); // SmartWorld.inl
+
 // why a car is never fetched, nil if it can be
 static const char*
 TowRefuses(CVehicle *car, bool used)
 {
 	if (car->VehicleCreatedBy == MISSION_VEHICLE)
 		return "it belongs to an event or a mission.";
+	if (ComesBackFor(car))
+		return "its driver comes back for it.";
 	// the ones the game parked and nobody has used belong there
 	if (car->VehicleCreatedBy == PARKED_VEHICLE && !used)
 		return "parked by the game, never used.";

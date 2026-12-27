@@ -34,6 +34,8 @@
 #include "sampman.h"
 #ifdef CUSTOM_SWIMMING
 #include "WaterLevel.h"
+#include "debugmenu.h"
+#include "SmartAI.h"
 #include "AnimManager.h"
 #endif
 #ifdef IMPROVED_MENU_AND_INPUT
@@ -1415,6 +1417,11 @@ CPlayerPed::PlayerControl1stPersonRunAround(CPad *padUsed)
 void
 CPlayerPed::KeepAreaAroundPlayerClear(void)
 {
+#ifdef DEBUGMENU
+	// the debug menu only takes the keys away, the street goes on
+	if (DebugMenuIsOpen())
+		return;
+#endif
 	BuildPedLists();
 	for (int i = 0; i < m_numNearPeds; ++i) {
 		CPed *nearPed = m_nearPeds[i];
@@ -1446,7 +1453,8 @@ CPlayerPed::KeepAreaAroundPlayerClear(void)
 			if (veh->GetStatus() != STATUS_PLAYER && veh->GetStatus() != STATUS_PLAYER_DISABLED) {
 				if ((veh->GetPosition() - playerPos).MagnitudeSqr() > 25.0f) {
 					veh->AutoPilot.m_nTempAction = TEMPACT_WAIT;
-					veh->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + 5000;
+					// this comes again every frame, so nobody has to stand there for five seconds after it
+					veh->AutoPilot.m_nTimeTempAction = CTimer::GetTimeInMilliseconds() + (SmartAI::SmartDriving ? 500 : 5000);
 				} else {
 					if (DotProduct2D(playerPos - veh->GetPosition(), veh->GetForward()) > 0.0f)
 						veh->AutoPilot.m_nTempAction = TEMPACT_REVERSE;

@@ -30,7 +30,10 @@
 #include "TxdStore.h"
 #include "User.h"
 #include "Vehicle.h"
+#include "WaterLevel.h"
 #include "World.h"
+#include "Zones.h"
+#include "SmartAI.h"
 #include "crossplatform.h"
 #include "main.h"
 #include "platform.h"
@@ -130,6 +133,52 @@ GetOptionCount(int screen)
 
 #ifdef MAP_ENHANCEMENTS
 CVector2D mapCrosshair;
+
+// the spot in the city under the crosshair
+static CVector2D
+GetPlaceUnderCrosshair(float mapCenterX, float mapCenterY, float mapSize)
+{
+	// Don't ask me the meanings, I don't know. Found them by trying
+	float diffX = mapCenterX - mapSize, diffY = mapCenterY - mapSize;
+	return CVector2D(((mapCrosshair.x - diffX) / (mapSize * 2)) * (WORLD_SIZE_X / MENU_MAP_WIDTH_SCALE) -
+	                     (WORLD_SIZE_X / 2 + MENU_MAP_LEFT_OFFSET * MENU_MAP_LENGTH_UNIT),
+	                 (WORLD_SIZE_Y / 2 - MENU_MAP_TOP_OFFSET * MENU_MAP_LENGTH_UNIT) -
+	                     ((mapCrosshair.y - diffY) / (mapSize * 2)) * (WORLD_SIZE_Y / MENU_MAP_HEIGHT_SCALE));
+}
+
+// The part of the city there, the same one the game shows when you walk into it. Nil at sea.
+static CZone*
+GetPartOfCity(const CVector2D &at)
+{
+	// the water map is coarse and a few streets lie between two parts, so look around as well
+	static const float around[9][2] = { { 0, 0 }, { 50, 0 }, { -50, 0 }, { 0, 50 }, { 0, -50 }, { 35, 35 }, { -35, 35 }, { 35, -35 }, { -35, -35 } };
+	CZone *found = nil;
+	bool land = false;
+	for(int i = 0; i < 9 && !(found && land); i++) {
+		CVector pos(at.x + around[i][0], at.y + around[i][1], 10.0f);
+		float level;
+		if(!CWaterLevel::GetWaterLevelNoWaves(pos.x, pos.y, pos.z, &level)) land = true;
+		if(found == nil) found = CTheZones::FindSmallestNavigationZoneForPosition(&pos, false, true);
+		if(found == nil) found = CTheZones::FindSmallestNavigationZoneForPosition(&pos, true, false);
+		if(found == CTheZones::GetNavigationZone(0)) found = nil; // the whole city
+	}
+	return land ? found : nil;
+}
+
+// Pad and arrow keys. The map moves under the crosshair where it can. Where it can't, zoomed
+// out or at its edge, the crosshair moves. On the way back it returns to the middle first.
+static bool
+MoveMapCrosshair(float &crosshair, float middle, bool mapCanMove, float step, float from, float to)
+{
+	float off = crosshair - middle;
+	if(off * step < 0.0f) {
+		crosshair = Abs(off) <= Abs(step) ? middle : crosshair + step;
+		return true;
+	}
+	if(mapCanMove) return false;
+	crosshair = Clamp(crosshair + step, from, to);
+	return true;
+}
 #endif
 
 #ifdef CUTSCENE_BORDERS_SWITCH
@@ -137,6 +186,9 @@ bool CMenuManager::m_PrefsCutsceneBorders = true;
 #endif
 
 bool holdingScrollBar; // *(bool*)0x7039B9; // not original name
+
+static void UnloadHQMap(void);
+static bool mapFromKey; // the menu was opened with the map key: back means back to the game
 
 CMenuManager FrontEndMenuManager;
 MenuTrapezoid menuBg(CGeneral::GetRandomNumber() % 40 + 65, CGeneral::GetRandomNumber() % 40 + 21, CGeneral::GetRandomNumber() % 40 + 568,
@@ -1327,6 +1379,10 @@ CMenuManager::DrawStandardMenus(bool activeScreen)
 	case MENUPAGE_STATS: PrintStats(); break;
 	case MENUPAGE_BRIEFS: PrintBriefs(); break;
 	}
+
+#ifdef MAP_ENHANCEMENTS
+	if(m_nCurrScreen == MENUPAGE_MAP) PrintPartOfCity();
+#endif
 
 	// Page name
 	if(aScreens[m_nCurrScreen].m_ScreenName[0] != '\0') {
@@ -4670,6 +4726,15 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 #define MAP_PAN(v) (v)
 #endif
 
+#ifdef MAP_ENHANCEMENTS
+// how fast and how far pad and arrow keys move the crosshair, inside the menu's black frame
+#define MAP_CROSSHAIR_STEP 5.0f
+#define MAP_CROSSHAIR_LEFT SCREEN_STRETCH_X(30.0f)
+#define MAP_CROSSHAIR_RIGHT SCREEN_STRETCH_X(610.0f)
+#define MAP_CROSSHAIR_TOP SCREEN_STRETCH_Y(48.0f)
+#define MAP_CROSSHAIR_BOTTOM SCREEN_STRETCH_Y(410.0f)
+#endif
+
 		// FIX: All those macros were hardcoded values originally.
 
 #ifndef MAP_ENHANCEMENTS
@@ -4714,13 +4779,8 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				if(mapCrosshair.y > m_fMapCenterY - m_fMapSize && mapCrosshair.y < m_fMapCenterY + m_fMapSize &&
 				   mapCrosshair.x > m_fMapCenterX - m_fMapSize && mapCrosshair.x < m_fMapCenterX + m_fMapSize) {
 
-					// Don't ask me the meanings, I don't know. Found them by trying
-					float diffX = m_fMapCenterX - m_fMapSize, diffY = m_fMapCenterY - m_fMapSize;
-					float x = ((mapCrosshair.x - diffX) / (m_fMapSize * 2)) * (WORLD_SIZE_X / MENU_MAP_WIDTH_SCALE) -
-					          (WORLD_SIZE_X / 2 + MENU_MAP_LEFT_OFFSET * MENU_MAP_LENGTH_UNIT);
-					float y = (WORLD_SIZE_Y / 2 - MENU_MAP_TOP_OFFSET * MENU_MAP_LENGTH_UNIT) -
-					          ((mapCrosshair.y - diffY) / (m_fMapSize * 2)) * (WORLD_SIZE_Y / MENU_MAP_HEIGHT_SCALE);
-					CRadar::ToggleTargetMarker(x, y);
+					CVector2D place = GetPlaceUnderCrosshair(m_fMapCenterX, m_fMapCenterY, m_fMapSize);
+					CRadar::ToggleTargetMarker(place.x, place.y);
 					DMAudio.PlayFrontEndSound(SOUND_FRONTEND_ENTER_OR_ADJUST, 0);
 				}
 			}
@@ -4733,7 +4793,7 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, false);
 			else
 #ifdef FIX_HIGH_FPS_BUGS
-				ZOOM_STEP(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, false, mapFrameStep);
+				ZOOM_STEP(m_bShowMouse ? SCREEN_WIDTH / 2 : mapCrosshair.x, m_bShowMouse ? SCREEN_HEIGHT / 2 : mapCrosshair.y, false, mapFrameStep);
 #else
 				ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, false);
 #endif
@@ -4747,7 +4807,7 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 				ZOOM(mapCrosshair.x, mapCrosshair.y, true);
 			else
 #ifdef FIX_HIGH_FPS_BUGS
-				ZOOM_STEP(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, true, mapFrameStep);
+				ZOOM_STEP(m_bShowMouse ? SCREEN_WIDTH / 2 : mapCrosshair.x, m_bShowMouse ? SCREEN_HEIGHT / 2 : mapCrosshair.y, true, mapFrameStep);
 #else
 				ZOOM(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, true);
 #endif
@@ -4776,7 +4836,11 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 			if(CPad::GetPad(0)->GetLeftMouse() && m_nMousePosY < m_nMouseOldPosY || CPad::GetPad(0)->GetUp() || CPad::GetPad(0)->GetDPadUp() ||
 			   CPad::GetPad(0)->GetAnalogueUpDown() < 0) {
 				if(CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-					if((m_fMapSize - MENU_Y(MAP_MIN_SIZE)) + SCREEN_HEIGHT / 2 > m_fMapCenterY) m_fMapCenterY += MAP_PAN(MENU_Y(15.f));
+					bool canMove = (m_fMapSize - MENU_Y(MAP_MIN_SIZE)) + SCREEN_HEIGHT / 2 > m_fMapCenterY;
+#ifdef MAP_ENHANCEMENTS
+					if(!MoveMapCrosshair(mapCrosshair.y, SCREEN_HEIGHT / 2, canMove, -MAP_PAN(MENU_Y(MAP_CROSSHAIR_STEP)), MAP_CROSSHAIR_TOP, MAP_CROSSHAIR_BOTTOM))
+#endif
+					if(canMove) m_fMapCenterY += MAP_PAN(MENU_Y(15.f));
 					m_bShowMouse = false;
 				}
 			}
@@ -4784,7 +4848,11 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 			if(CPad::GetPad(0)->GetLeftMouse() && m_nMousePosY > m_nMouseOldPosY || CPad::GetPad(0)->GetDown() || CPad::GetPad(0)->GetDPadDown() ||
 			   CPad::GetPad(0)->GetAnalogueUpDown() > 0) {
 				if(CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-					if(SCREEN_HEIGHT / 2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)) < m_fMapCenterY) m_fMapCenterY -= MAP_PAN(MENU_Y(15.f));
+					bool canMove = SCREEN_HEIGHT / 2 - (m_fMapSize - MENU_Y(MAP_MIN_SIZE)) < m_fMapCenterY;
+#ifdef MAP_ENHANCEMENTS
+					if(!MoveMapCrosshair(mapCrosshair.y, SCREEN_HEIGHT / 2, canMove, MAP_PAN(MENU_Y(MAP_CROSSHAIR_STEP)), MAP_CROSSHAIR_TOP, MAP_CROSSHAIR_BOTTOM))
+#endif
+					if(canMove) m_fMapCenterY -= MAP_PAN(MENU_Y(15.f));
 					m_bShowMouse = false;
 				}
 			}
@@ -4792,8 +4860,12 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 			if(CPad::GetPad(0)->GetLeftMouse() && m_nMousePosX < m_nMouseOldPosX || CPad::GetPad(0)->GetLeft() || CPad::GetPad(0)->GetDPadLeft() ||
 			   CPad::GetPad(0)->GetAnalogueLeftRight() < 0) {
 				if(CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-					if(m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) &&
-					   m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH / 2 > m_fMapCenterX)
+					bool canMove = m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) &&
+					   m_fMapSize - MENU_X(MAP_MIN_SIZE) + SCREEN_WIDTH / 2 > m_fMapCenterX;
+#ifdef MAP_ENHANCEMENTS
+					if(!MoveMapCrosshair(mapCrosshair.x, SCREEN_WIDTH / 2, canMove, -MAP_PAN(MENU_X(MAP_CROSSHAIR_STEP)), MAP_CROSSHAIR_LEFT, MAP_CROSSHAIR_RIGHT))
+#endif
+					if(canMove)
 						m_fMapCenterX += MAP_PAN(MENU_X(15.f));
 					m_bShowMouse = false;
 				}
@@ -4812,8 +4884,12 @@ CMenuManager::AdditionalOptionInput(bool &goBack)
 			if(CPad::GetPad(0)->GetLeftMouse() && m_nMousePosX > m_nMouseOldPosX || CPad::GetPad(0)->GetRight() ||
 			   CPad::GetPad(0)->GetDPadRight() || CPad::GetPad(0)->GetAnalogueLeftRight() > 0) {
 				if(CTimer::GetTimeInMillisecondsPauseMode() - lastMapTick > 10) {
-					if(m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) &&
-					   SCREEN_WIDTH / 2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)) < m_fMapCenterX)
+					bool canMove = m_fMapSize > MENU_X(MAP_SIZE_TO_ALLOW_X_MOVE) &&
+					   SCREEN_WIDTH / 2 - (m_fMapSize - MENU_X(MAP_MIN_SIZE)) < m_fMapCenterX;
+#ifdef MAP_ENHANCEMENTS
+					if(!MoveMapCrosshair(mapCrosshair.x, SCREEN_WIDTH / 2, canMove, MAP_PAN(MENU_X(MAP_CROSSHAIR_STEP)), MAP_CROSSHAIR_LEFT, MAP_CROSSHAIR_RIGHT))
+#endif
+					if(canMove)
 						m_fMapCenterX -= MAP_PAN(MENU_X(15.f));
 					m_bShowMouse = false;
 				}
@@ -6579,7 +6655,10 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
 	}
 
 	if(goBack) {
-		if(m_NoEmptyBinding) {
+		if(mapFromKey && m_nCurrScreen == MENUPAGE_MAP) {
+			DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
+			RequestFrontEndShutDown();
+		} else if(m_NoEmptyBinding) {
 			DMAudio.PlayFrontEndSound(SOUND_FRONTEND_BACK, 0);
 			SwitchToNewScreen(-2);
 			if(hasNativeList(m_nCurrScreen)) { m_nTotalListRow = 0; }
@@ -7179,10 +7258,46 @@ CMenuManager::ProcessFileActions()
 	}
 }
 
+// Is he typing one of the cheats with the map key in it? Pad.cpp keeps what was typed, newest first.
+static bool
+TypingCheatWith(char key)
+{
+	static const char *cheats[] = { "YOUWONTTAKEMEALIVE", "LEAVEMEALONE", "LIFEISPASSINGMEBY", "NOBODYLIKESME", "OURGODGIVENRIGHTTOBEARARMS",
+		"ICANTTAKEITANYMORE", "MIAMITRAFFIC", "GETTHEREAMAZINGLYFAST" };
+	const char *typed = CPad::KeyBoardCheatString;
+	while(*typed == key) typed++; // the key itself, more than once if it is held
+	for(int i = 0; i < ARRAY_SIZE(cheats); i++)
+		for(int k = 3; cheats[i][k] != '\0'; k++) {
+			if(cheats[i][k] != key) continue;
+			int same = 0;
+			while(same < k && typed[same] == cheats[i][k - 1 - same]) same++;
+			if(same == k) return true;
+		}
+	return false;
+}
+
+static bool mapKeyLocked;    // just closed with it, wait till it is let go
+
+static bool
+MapKeyJustDown(void)
+{
+	static uint32 lastDown;
+	if(SmartAI::MapKey == 0) return false;
+	CPad *pad = CPad::GetPad(0);
+	uint32 now = CTimer::GetTimeInMillisecondsPauseMode();
+	bool down = pad->GetChar(SmartAI::MapKey);
+	// closing the menu forgets the keys, one that is still held comes back as a new one with the keyboard's repeat
+	if(mapKeyLocked && !down && now - lastDown > 600) mapKeyLocked = false;
+	if(down) lastDown = now;
+	return !mapKeyLocked && pad->GetCharJustDown(SmartAI::MapKey) && !pad->GetLeftCtrl() && !pad->GetRightCtrl() &&
+	       !TypingCheatWith(SmartAI::MapKey);
+}
+
 void
 CMenuManager::SwitchMenuOnAndOff()
 {
 	const bool windowPauseMenuActive = CGame::IsWindowPauseMenuActive();
+	const bool mapKey = MapKeyJustDown();
 	if(!TheCamera.m_WideScreenOn || windowPauseMenuActive) {
 
 		// Reminder: You need REGISTER_START_BUTTON defined to make it work.
@@ -7200,6 +7315,16 @@ CMenuManager::SwitchMenuOnAndOff()
 		// but only once that menu is open and the game has regained focus.
 		const bool canToggleMenu = !windowPauseMenuActive ||
 		                          (m_bMenuActive && IsForegroundApp() && !CTimer::GetWindowMinimizedPause());
+		// the map key: straight to the map, and from the map back into the game
+		bool openMap = mapKey && !m_bMenuActive && !m_bGameNotLoaded && !windowPauseMenuActive && !switchButtonPressed &&
+		               !m_bShutDownFrontEndRequested && !m_bStartUpFrontEndRequested;
+		if(openMap)
+			switchButtonPressed = true;
+		else if(mapKey && m_bMenuActive && m_nCurrScreen == MENUPAGE_MAP && !windowPauseMenuActive) {
+			m_bShutDownFrontEndRequested = true;
+			mapKeyLocked = true;
+		}
+
 		if((canToggleMenu && switchButtonPressed) || m_bShutDownFrontEndRequested || m_bStartUpFrontEndRequested) {
 
 			if(m_nCurrScreen != MENUPAGE_LOADING_IN_PROGRESS
@@ -7227,6 +7352,12 @@ CMenuManager::SwitchMenuOnAndOff()
 				}
 				Initialise();
 				LoadAllTextures();
+				mapFromKey = openMap;
+				if(openMap) {
+					m_nCurrScreen = MENUPAGE_MAP;
+					m_nCurrOption = 0;
+					SETUP_SCROLLING(m_nCurrScreen)
+				}
 #ifdef FIX_BUGS
 				CPad::StopPadsShaking();
 #endif
@@ -7337,6 +7468,7 @@ CMenuManager::UnloadTextures()
 	if(m_bSpritesLoaded) {
 		printf("REMOVE frontend\n");
 		UnloadMainMenuArt();
+		UnloadHQMap();
 		int frontend = CTxdStore::FindTxdSlot("frontend1");
 		for(int i = 0; i < 3; ++i) m_aFrontEndSprites[i].Delete();
 
@@ -7422,6 +7554,76 @@ CMenuManager::DrawQuitGameScreen(void)
 	m_AllowNavigation = false;
 }
 
+// The map in high resolution, 4 x 4 pictures of 1000 m each, where the sea is all there is there is none.
+// Only read when the map page is opened and let go with the menu.
+#define HQMAP_TILES 4
+static RwTexture *hqMap[HQMAP_TILES][HQMAP_TILES];
+static bool hqMapLoaded, hqMapTried;
+
+static void
+LoadHQMap(void)
+{
+	if(hqMapTried) return;
+	hqMapTried = true;
+	if(!SmartAI::HQMap) return;
+	CFileMgr::SetDir("");
+	// look first: LoadTxd by name retries for ever on a missing file
+	int file = CFileMgr::OpenFile("MODELS\\HQMAP.TXD", "rb");
+	if(file == 0) return;
+	CFileMgr::CloseFile(file);
+
+	int slot = CTxdStore::FindTxdSlot("hqmap");
+	if(slot == -1) slot = CTxdStore::AddTxdSlot("hqmap");
+	if(!CTxdStore::LoadTxd(slot, "MODELS\\HQMAP.TXD")) return;
+	CTxdStore::AddRef(slot);
+	for(int x = 0; x < HQMAP_TILES; x++)
+		for(int y = 0; y < HQMAP_TILES; y++) {
+			char name[16];
+			sprintf(name, "hqmap%d%d", x, y);
+			hqMap[x][y] = RwTexDictionaryFindNamedTexture(CTxdStore::GetSlot(slot)->texDict, name);
+			if(hqMap[x][y]) hqMapLoaded = true;
+		}
+}
+
+static void
+UnloadHQMap(void)
+{
+	hqMapTried = false;
+	hqMapLoaded = false;
+	memset(hqMap, 0, sizeof(hqMap));
+	int slot = CTxdStore::FindTxdSlot("hqmap");
+	if(slot != -1 && CTxdStore::GetSlot(slot)->texDict) CTxdStore::RemoveTxd(slot);
+}
+
+static bool
+DrawHQMap(int alpha)
+{
+	LoadHQMap();
+	if(!hqMapLoaded) return false;
+
+	// corners of the pictures, through the same sums as the blips
+	const float size = 4000.0f / HQMAP_TILES;
+	float left[HQMAP_TILES + 1], top[HQMAP_TILES + 1];
+	for(int i = 0; i <= HQMAP_TILES; i++) {
+		CVector2D in, out;
+		CRadar::TransformRealWorldPointToRadarSpace(in, CVector2D(-2000.0f + i * size, 2000.0f - i * size));
+		CRadar::TransformRadarPointToScreenSpace(out, in);
+		left[i] = out.x;
+		top[i] = out.y;
+	}
+	const CRGBA col(255, 255, 255, alpha);
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEARMIPLINEAR);
+	for(int x = 0; x < HQMAP_TILES; x++)
+		for(int y = 0; y < HQMAP_TILES; y++) {
+			if(hqMap[x][y] == nil || left[x + 1] < 0.0f || left[x] > SCREEN_WIDTH || top[y + 1] < 0.0f || top[y] > SCREEN_HEIGHT) continue;
+			RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(hqMap[x][y]));
+			CSprite2d::SetVertices(CRect(left[x], top[y], left[x + 1], top[y + 1]), col, col, col, col, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f);
+			RwIm2DRenderPrimitive(rwPRIMTYPETRIFAN, CSprite2d::GetVertices(), 4);
+		}
+	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
+	return true;
+}
+
 void
 CMenuManager::PrintMap(void)
 {
@@ -7433,6 +7635,7 @@ CMenuManager::PrintMap(void)
 
 	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void *)rwFILTERLINEAR);
 
+	if(!DrawHQMap(FadeIn(255))) {
 	if(SCREEN_WIDTH >= m_fMapCenterX - m_fMapSize || SCREEN_HEIGHT >= m_fMapCenterY - m_fMapSize) {
 		m_aFrontEndSprites[MENUSPRITE_MAPTOP01].Draw(
 		    CRect(m_fMapCenterX - m_fMapSize, m_fMapCenterY - m_fMapSize, m_fMapCenterX - halfTile, m_fMapCenterY - halfTile),
@@ -7485,6 +7688,7 @@ CMenuManager::PrintMap(void)
 		m_aFrontEndSprites[MENUSPRITE_MAPBOT03].Draw(
 		    CRect(m_fMapCenterX + halfTile, m_fMapCenterY + halfTile, m_fMapCenterX + m_fMapSize, m_fMapCenterY + m_fMapSize),
 		    CRGBA(255, 255, 255, FadeIn(255)));
+	}
 	}
 
 	CRadar::DrawBlips();
@@ -7560,6 +7764,50 @@ CMenuManager::PrintMap(void)
 	DisplayHelperText("FEH_MPH");
 #endif
 }
+
+#ifdef MAP_ENHANCEMENTS
+// The part of the city under the crosshair, at the top between logo and page name.
+// Looks like the name the game shows in the street (see CHud), only pink, and straight, so
+// that long ones stay in the black frame and off the map.
+void
+CMenuManager::PrintPartOfCity(void)
+{
+	if(!SmartAI::MapPlaceNames) return;
+	CZone *zone = GetPartOfCity(GetPlaceUnderCrosshair(m_fMapCenterX, m_fMapCenterY, m_fMapSize));
+	if(zone == nil) return;
+	wchar *name = zone->GetTranslatedName();
+
+	// what logo and page name leave free, the same on both sides
+	SET_FONT_FOR_MENU_HEADER
+	float middle = SCREEN_WIDTH / 2;
+	float right = SCREEN_STRETCH_FROM_RIGHT(MENUHEADER_POS_X) - CFont::GetStringWidth(TheText.Get(aScreens[m_nCurrScreen].m_ScreenName), true);
+	float left = SCREEN_STRETCH_X(27.0f) + MENU_X(130.0f);
+	float room = 2.0f * (Min(middle - left, right - middle) - MENU_X(8.0f));
+
+	CFont::SetRightJustifyOff();
+	CFont::SetJustifyOff();
+	CFont::SetPropOn();
+	CFont::SetBackgroundOff();
+	CFont::SetBackGroundOnlyTextOff();
+	CFont::SetFontStyle(FONT_LOCALE(FONT_BANK));
+	float size = m_PrefsLanguage == LANGUAGE_SPANISH ? 0.8f : 1.0f;
+	CFont::SetScale(MENU_X(1.7f * size), MENU_Y(1.8f));
+	float width = CFont::GetStringWidth(name, true);
+	if(width > room && room > 0.0f) {
+		CFont::SetScale(MENU_X(1.7f * size) * room / width, MENU_Y(1.8f) * room / width);
+	}
+	CFont::SetCentreOn();
+	CFont::SetCentreSize(SCREEN_WIDTH);
+	CFont::SetDropShadowPosition(2);
+	CFont::SetDropColor(CRGBA(0, 0, 0, FadeIn(255)));
+	CFont::SetColor(CRGBA(LABEL_COLOR.r, LABEL_COLOR.g, LABEL_COLOR.b, FadeIn(255)));
+	CFont::PrintString(middle, MENU_Y(5.0f), name);
+
+	CFont::SetDropShadowPosition(0);
+	CFont::SetCentreOff();
+	CFont::SetJustifyOn();
+}
+#endif
 
 void
 CMenuManager::ChangeRadioStation(int8 increaseBy)

@@ -7,6 +7,7 @@
 #include "rtcharse.h"
 #include "re3_inttypes.h"
 #include "debugmenu.h"
+#include "SmartAI.h"
 #include <new>
 
 #ifdef _WIN32
@@ -1079,13 +1080,21 @@ updateMouse(void)
 	pad->NewMouseControllerState.y = 0.0f;
 }
 
+bool
+DebugMenuIsOpen(void)
+{
+	return menuOn != 0;
+}
+
 void
 DebugMenuProcess(void)
 {
 	// We only process some input here
 
 	CPad *pad = CPad::GetPad(0);
-	if(CTRLJUSTDOWN('M'))
+	// not with Alt: Alt+F4 closes the game
+	bool fKey = SmartAI::DebugMenuKey != 0 && KEYJUSTDOWN((rsF1 + SmartAI::DebugMenuKey - 1)) && !pad->GetLeftAlt() && !pad->GetRightAlt();
+	if(CTRLJUSTDOWN('M') || fKey)
 		menuOn = !menuOn;
 	if(!menuOn)
 		return;

@@ -152,6 +152,7 @@ void DebugMenuEntrySetAddress(MenuEntry *e, void *addr);
 void DebugMenuInit(void);
 void DebugMenuShutdown(void);
 void DebugMenuProcess(void);
+bool DebugMenuIsOpen(void);
 void DebugMenuRender(void);
 
 

@@ -681,7 +681,18 @@ bool LoadINISettings()
 	ReadIniIfExists("SmartAI", "Flats", &SmartAI::Flats);
 	ReadIniIfExists("SmartAI", "Workplaces", &SmartAI::Workplaces);
 	ReadIniIfExists("SmartAI", "FlatWindows", &SmartAI::FlatWindows);
+	ReadIniIfExists("SmartAI", "HighViews", &SmartAI::HighViews);
+	ReadIniIfExists("SmartAI", "HighViewsFar", &SmartAI::HighViewsFar);
+	ReadIniIfExists("SmartAI", "MapPlaceNames", &SmartAI::MapPlaceNames);
 	ReadIniIfExists("SmartAI", "FlatJump", &SmartAI::FlatJump);
+	ReadIniIfExists("SmartAI", "MapKey", &SmartAI::MapKey);
+	if (SmartAI::MapKey != 0 && (SmartAI::MapKey < '0' || SmartAI::MapKey > 'Z'))
+		SmartAI::MapKey = 'M';
+	ReadIniIfExists("SmartAI", "HQRadar", &SmartAI::HQRadar);
+	ReadIniIfExists("SmartAI", "HQMap", &SmartAI::HQMap);
+	ReadIniIfExists("SmartAI", "DebugMenuKey", &SmartAI::DebugMenuKey);
+	if (SmartAI::DebugMenuKey < 0 || SmartAI::DebugMenuKey > 12)
+		SmartAI::DebugMenuKey = 4;
 	ReadIniIfExists("SmartAI", "CrewKey", &SmartAI::CrewKey);
 	if (SmartAI::CrewKey < '0' || SmartAI::CrewKey > 'Z')
 		SmartAI::CrewKey = 'G';
@@ -877,7 +888,14 @@ void SaveINISettings()
 	StoreIni("SmartAI", "Flats", SmartAI::Flats);
 	StoreIni("SmartAI", "Workplaces", SmartAI::Workplaces);
 	StoreIni("SmartAI", "FlatWindows", SmartAI::FlatWindows);
+	StoreIni("SmartAI", "HighViews", SmartAI::HighViews);
+	StoreIni("SmartAI", "HighViewsFar", SmartAI::HighViewsFar);
+	StoreIni("SmartAI", "MapPlaceNames", SmartAI::MapPlaceNames);
 	StoreIni("SmartAI", "FlatJump", SmartAI::FlatJump);
+	StoreIni("SmartAI", "MapKey", SmartAI::MapKey);
+	StoreIni("SmartAI", "HQRadar", SmartAI::HQRadar);
+	StoreIni("SmartAI", "HQMap", SmartAI::HQMap);
+	StoreIni("SmartAI", "DebugMenuKey", SmartAI::DebugMenuKey);
 	StoreIni("SmartAI", "CrewKey", SmartAI::CrewKey);
 #endif
 #ifdef FIRING_AND_AIMING
@@ -1221,7 +1239,6 @@ DebugMenuPopulate(void)
 		carCol2 = DebugMenuAddVar("Spawn", "Second colour", &dummy, nil, 1, 0, 255, nil);
 		DebugMenuAddCmd("Spawn", "Crew member (free, max 8)", SmartAI::SpawnCrewMan);
 		DebugMenuAddCmd("Spawn", "Car accident (out of view)", SmartAI::StageAccident);
-		DebugMenuAddCmd("Spawn", "Car check (writes carcheck.txt)", SmartAI::CarCheck);
 		DebugMenuAddCmd("Spawn", "Smart driving on/off", SmartAI::ToggleDriving);
 		DebugMenuAddCmd("Spawn", "Smart walking on/off", SmartAI::ToggleWalking);
 		DebugMenuAddCmd("Spawn", "Tow my last car", SmartAI::TowMyCar);
@@ -1257,6 +1274,7 @@ DebugMenuPopulate(void)
 			AsciiToUnicode(line, text);
 			CHud::SetHelpMessage(text, true);
 		});
+		DebugMenuAddCmd("Debug", "Car check (writes carcheck.txt)", SmartAI::CarCheck);
 		DebugMenuAddCmd("Spawn", "Spawn Stinger", [](){ SpawnCar(MI_STINGER); });
 		DebugMenuAddCmd("Spawn", "Spawn Infernus", [](){ SpawnCar(MI_INFERNUS); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });

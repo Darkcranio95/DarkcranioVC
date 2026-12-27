@@ -27,6 +27,7 @@
 #include "CutsceneMgr.h"
 #include "CdStream.h"
 #include "Streaming.h"
+#include "SmartAI.h"
 #include "Replay.h"
 #include "main.h"
 #include "SmartAI.h"
@@ -206,6 +207,15 @@ CStreaming::Init2(void)
 	ms_lastCullZone = -1;		// unused because RemoveModelsNotVisibleFromCullzone is gone
 	ms_loadedGangs = 0;
 	ms_currentPedLoading = NUMMODELSPERPEDGROUP;	// unused, whatever it is
+
+	// Radar pictures of a mod. The last archive is read first and the first file of a name is taken, so these win over gta3.img.
+	if(SmartAI::HQRadar){
+		int dir = CFileMgr::OpenFile("MODELS\\HQRADAR.DIR", "rb");
+		if(dir > 0){
+			CFileMgr::CloseFile(dir);
+			CdStreamAddImage("MODELS\\HQRADAR.IMG");
+		}
+	}
 
 #ifdef MODLOADER
 	ModLoader_LoadCdDirectory();

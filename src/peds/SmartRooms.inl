@@ -11,7 +11,13 @@
 #define ROOM_Z 600.0f         // above every roof and flight path
 #define ROOM_MODEL "smartroom"
 #define ROOM_FADE_MS 700
-#define DOOR_SHOWS 30.0f      // m, the marker on the ground
+#define DOOR_SHOWS 60.0f      // m, the sign before a door
+#define SIGN_FADES 10.0f      // m, it comes in slowly at the end of that
+#define SIGN_TALL 0.8f        // a cone standing on its tip
+#define SIGN_WIDE 0.26f       // its radius at the top
+#define SIGN_LOW 1.2f         // the tip over the ground, halfway through a bounce
+#define SIGN_BOUNCE 0.15f     // up and down from there
+#define SIGN_BOUNCE_MS 1200
 #define DOOR_REACH 0.8f
 #define HEAD_ROOM 0.87f       // from the middle of you to the hair
 #define ROOM_LIGHT 2          // the hotel's row in timecyc.dat
@@ -458,10 +464,103 @@ RoomTest(void)
 	}
 }
 
-// the doors in the city: a mark on the ground near you, and in you go by walking at the door
+// Signs before the doors. Not the game's own markers: it has room for 32 of those, and missions need them.
+#define MAX_SIGNS 40
+#define SIGN_SIDES 16
+#define SIGN_VERTS (1 + 2 * SIGN_SIDES)
+#define SIGN_INDICES (SIGN_SIDES * 9)
+
+struct DoorSign {
+	CVector pos;              // the tip
+	float seen;               // 1 near, 0 where it begins to show
+	bool work;
+};
+
+static DoorSign doorSigns[MAX_SIGNS];
+static int numSigns;
+static uint32 signsFrame;     // they are put up again every frame
+
+static void
+PutUpSign(const FlatDoor &door, int number, float dist, uint32 now)
+{
+	if (numSigns >= MAX_SIGNS)
+		return;
+	DoorSign &sign = doorSigns[numSigns++];
+	float turn = TWOPI * ((now + number * 170) % SIGN_BOUNCE_MS) / SIGN_BOUNCE_MS; // neighbours not in step
+	sign.pos = CVector(door.x, door.y, door.z + SIGN_LOW + SIGN_BOUNCE * Sin(turn));
+	sign.seen = Clamp((DOOR_SHOWS - dist) / SIGN_FADES, 0.0f, 1.0f);
+	sign.work = AtWork(door);
+}
+
+// ring 0 is the tip, then the middle and the top
+static void
+SignPoint(int i, CVector &out, float &alpha)
+{
+	if (i == 0) {
+		out = CVector(0.0f, 0.0f, 0.0f);
+		alpha = 0.9f;
+		return;
+	}
+	bool top = i > SIGN_SIDES;
+	float a = TWOPI * ((i - 1) % SIGN_SIDES) / SIGN_SIDES, up = top ? 1.0f : 0.5f;
+	out = CVector(Cos(a) * SIGN_WIDE * up, Sin(a) * SIGN_WIDE * up, SIGN_TALL * up);
+	alpha = top ? 0.2f : 0.65f; // you look through two sides of it
+}
+
+void
+DrawDoorSigns(void)
+{
+	if (numSigns == 0 || viewPass != VIEW_NONE || CTimer::GetFrameCounter() - signsFrame > 1)
+		return;
+	static RwIm3DVertex verts[SIGN_VERTS];
+	static RwImVertexIndex indices[SIGN_INDICES];
+	static bool ready;
+	if (!ready) {
+		RwImVertexIndex *to = indices;
+		for (int i = 0; i < SIGN_SIDES; i++) {
+			int a = 1 + i, b = 1 + (i + 1) % SIGN_SIDES, c = a + SIGN_SIDES, d = b + SIGN_SIDES;
+			*to++ = 0; *to++ = b; *to++ = a;
+			*to++ = a; *to++ = b; *to++ = d;
+			*to++ = a; *to++ = d; *to++ = c;
+		}
+		ready = true;
+	}
+	void *cull;
+	RwRenderStateGet(rwRENDERSTATECULLMODE, &cull);
+	RwRenderStateSet(rwRENDERSTATETEXTURERASTER, nil);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+	RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);
+	RwRenderStateSet(rwRENDERSTATECULLMODE, (void*)rwCULLMODECULLNONE);
+	for (int k = 0; k < numSigns; k++) {
+		const DoorSign &sign = doorSigns[k];
+		for (int i = 0; i < SIGN_VERTS; i++) {
+			CVector p;
+			float alpha;
+			SignPoint(i, p, alpha);
+			p += sign.pos;
+			// pink for a home, blue for work
+			RwIm3DVertexSetRGBA(&verts[i], sign.work ? 97 : 252, sign.work ? 194 : 138, sign.work ? 247 : 242, (uint8)(alpha * sign.seen * 255.0f));
+			RwIm3DVertexSetPos(&verts[i], p.x, p.y, p.z);
+		}
+		if (RwIm3DTransform(verts, SIGN_VERTS, nil, 0)) {
+			RwIm3DRenderIndexedPrimitive(rwPRIMTYPETRILIST, indices, SIGN_INDICES);
+			RwIm3DEnd();
+		}
+	}
+	RwRenderStateSet(rwRENDERSTATECULLMODE, cull);
+	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)TRUE);
+	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)FALSE);
+}
+
+// the doors in the city: a sign you see from far, and in you go by walking at the door
 static void
 UpdateDoors(uint32 now)
 {
+	numSigns = 0;
+	signsFrame = CTimer::GetFrameCounter();
 	static uint32 told;
 	CPlayerPed *player = FindPlayerPed();
 	if (!Enabled || !player || player->bInVehicle || player->DyingOrDead() || CGame::currArea != AREA_MAIN_MAP
@@ -469,14 +568,13 @@ UpdateDoors(uint32 now)
 		return;
 	for (int i = 0; i < ARRAY_SIZE(flatDoors); i++) {
 		const FlatDoor &door = flatDoors[i];
-		if (!DoorOpens(door))
+		// hundreds of them, every frame: away with the far ones first
+		if (Abs(player->GetPosition().x - door.x) > DOOR_SHOWS || Abs(player->GetPosition().y - door.y) > DOOR_SHOWS || !DoorOpens(door))
 			continue;
 		CVector spot = DoorSpot(door, 0.0f), d = player->GetPosition() - spot;
 		if (d.Magnitude2D() > DOOR_SHOWS || Abs(d.z) > 10.0f)
 			continue;
-		// pink for a home, blue for work
-		bool work = AtWork(door);
-		C3dMarkers::PlaceMarkerSet((uint32)(uintptr)&door, MARKERTYPE_CYLINDER, spot, 0.8f, work ? 97 : 252, work ? 194 : 138, work ? 247 : 242, 228, 2048, 0.2f, 0);
+		PutUpSign(door, i, d.Magnitude2D(), now);
 		float a = DEGTORAD(door.out);
 		CVector out(-Sin(a), Cos(a), 0.0f);
 		CPad *pad = CPad::GetPad(0);
@@ -679,6 +777,7 @@ FrontWidth(const RoomPlan &rooms)
 static void
 UpdateRooms(uint32 now)
 {
+	numSigns = 0;
 	if (CReplay::IsPlayingBack())
 		return;
 	if (inside.stage == ROOM_NONE) {
@@ -729,8 +828,12 @@ UpdateRooms(uint32 now)
 			cityBelow = ROOM_Z - inside.ground;
 			MovePlayer(player, FromPlan(inside.plan->in.x, inside.plan->in.y, FEET_OFFSET + 0.02f), CGeneral::LimitRadianAngle(inside.heading + PI));
 			inside.good = player->GetPosition();
-			static char text[120];
-			sprintf(text, "%s, door %d of %d. Walk into the front door behind you to leave.", DoorName(flatDoors[inside.number - 1]), inside.number, (int)ARRAY_SIZE(flatDoors));
+			static char text[150], where[40];
+			const HighView *high = HighViewOf(inside.number);
+			where[0] = '\0';
+			if (high)
+				sprintf(where, " on floor %d of %d", high->floor, high->floors);
+			sprintf(text, "%s%s, door %d of %d. Walk into the front door behind you to leave.", DoorName(flatDoors[inside.number - 1]), where, inside.number, (int)ARRAY_SIZE(flatDoors));
 			RoomHelp(text);
 		} else {
 			inside.stage = ROOM_NONE;
@@ -774,7 +877,7 @@ UpdateRooms(uint32 now)
 struct CityView {
 	ViewRect rect;
 	float closest;            // m ahead, the nearest of its glass
-	const int16 *spot;        // out of viewSpots
+	const int16 *spot;        // see WindowSpot
 	CVector lo, hi, out;      // corners of the glass and the way out, on the floor plan
 };
 
@@ -1004,7 +1107,7 @@ AddWindow(int number, ViewRect r)
 	for (int i = 0; i < number; i++)
 		if (rooms.gaps[i].kind >= GAP_WINDOW)
 			window++;
-	const int16 *spot = viewSpots[inside.number - 1][Min(window, FLAT_WINDOWS - 1)];
+	const int16 *spot = WindowSpot(inside.number, window);
 	CVector out = GapOut(rooms.gaps[number]), lo, hi;
 	GapCorners(rooms.gaps[number], lo, hi);
 	for (int i = 0; i < view.num; i++) {
@@ -1017,7 +1120,7 @@ AddWindow(int number, ViewRect r)
 		for (int k = 0, w = 0; k < rooms.numGaps; k++) {
 			if (rooms.gaps[k].kind < GAP_WINDOW)
 				continue;
-			const int16 *other = viewSpots[inside.number - 1][Min(w++, FLAT_WINDOWS - 1)];
+			const int16 *other = WindowSpot(inside.number, w++);
 			if (rooms.gaps[k].kind != GAP_VIEW || SamePlace(other, spot))
 				continue;
 			CVector a, b;

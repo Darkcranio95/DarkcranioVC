@@ -28,6 +28,7 @@
 #include "Coronas.h"
 #include "Script.h"
 #include "DMAudio.h"
+#include "SmartAI.h"
 
 RwIm3DVertex StreakVertices[4];
 RwImVertexIndex StreakIndexList[12];
@@ -177,6 +178,7 @@ CSpecialFX::Render(void)
 	if(!(gbNewRenderer && FredIsInFirstPersonCam()))
 #endif
 	C3dMarkers::Render();
+	SmartAI::DrawDoorSigns();
 	POP_RENDERGROUP();
 }
 

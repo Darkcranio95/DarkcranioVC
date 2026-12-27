@@ -1768,6 +1768,8 @@ static struct {
 static void ReleaseCar(CVehicle *car, int speed);
 static bool FindRoadAgain(CVehicle *car);
 static bool ChaseIsOver(CVehicle *police, CVehicle *car, uint32 now);
+static bool OnLongRoad(CVehicle *car); // SmartRoad.inl: speeders only show up there
+static bool AtJunction(const CVector &pos);
 
 static void
 EndCrime(uint32 now)
@@ -1945,6 +1947,8 @@ static CVehicle*
 FindFugitive(void)
 {
 	CVector centre = FindPlayerCoors();
+	if (AtJunction(centre))
+		return nil;
 	CVehiclePool *cars = CPools::GetVehiclePool();
 	for (int i = cars->GetSize() - 1; i >= 0; i--) {
 		CVehicle *car = cars->GetSlot(i);
@@ -1955,7 +1959,7 @@ FindFugitive(void)
 			|| !car->pDriver || !Ours(car->pDriver) || !IsBystander(car->pDriver))
 			continue;
 		float dist = (car->GetPosition() - centre).Magnitude();
-		if (dist > 30.0f && dist < 90.0f)
+		if (dist > 30.0f && dist < 90.0f && OnLongRoad(car))
 			return car;
 	}
 	return nil;
@@ -2045,7 +2049,7 @@ UpdateCrime(uint32 now)
 			car->AutoPilot.m_nCarMission = MISSION_CRUISE;
 			car->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
 			car->AutoPilot.m_nCruiseSpeed = 30;
-			if ((CGeneral::GetRandomNumber() & 1) == 0 || !StartChase(car, now))
+			if ((CGeneral::GetRandomNumber() & 1) == 0 || AtJunction(FindPlayerCoors()) || !OnLongRoad(car) || !StartChase(car, now))
 				EndCrime(now);
 		} else if (thief->m_objective != OBJECTIVE_ENTER_CAR_AS_DRIVER && !thief->EnteringCar())
 			EndCrime(now);
@@ -2106,7 +2110,10 @@ UpdateCrime(uint32 now)
 
 // ------------------------------------------------------------- crashes
 
-enum { ACC_NONE, ACC_SHOCK, ACC_MEET, ACC_TALK, ACC_FIGHT, ACC_WAIT, ACC_LEAVE };
+enum { ACC_NONE, ACC_SHOCK, ACC_MEET, ACC_TALK, ACC_FIGHT, ACC_WAIT, ACC_LEAVE, ACC_CHECK };
+
+#define ACC_KNEEL 5500       // ms he kneels at the body
+#define ACC_REACH 2.3f       // that close to it
 
 static struct {
 	int stage;
@@ -2115,7 +2122,10 @@ static struct {
 	uint32 until, next, staged;
 	int32 victim;         // somebody for the ambulance
 	uint32 victimUntil;
-} accident = { ACC_NONE, { -1, -1 }, { -1, -1 }, -1, 0, 0, 0, -1, 0 };
+	uint32 ordered;       // when he was last told to get in
+} accident = { ACC_NONE, { -1, -1 }, { -1, -1 }, -1, 0, 0, 0, -1, 0, 0 };
+
+static void StandFacing(CPed *ped, const CVector &spot); // SmartRoad.inl
 
 static CPed*
 AccidentPed(int i)
@@ -2133,6 +2143,20 @@ static bool
 InAccident(CPed *ped)
 {
 	return accident.stage != ACC_NONE && (AccidentPed(0) == ped || AccidentPed(1) == ped);
+}
+
+// somebody died in it, and the other one has not driven off yet
+static bool
+DeadlyAccident(void)
+{
+	return accident.hurt >= 0 && accident.stage >= ACC_WAIT;
+}
+
+// his car waits for him, no tow truck for it
+static bool
+ComesBackFor(CVehicle *car)
+{
+	return DeadlyAccident() && AccidentCar(1 - accident.hurt) == car;
 }
 
 // the game sends an ambulance for two or more, a crash gets one for one
@@ -2185,22 +2209,62 @@ StartAccident(CVehicle *a, CVehicle *b, uint32 now)
 	}
 	accident.stage = ACC_SHOCK;
 	accident.until = now + 1500;
-	accident.hurt = CGeneral::GetRandomNumber() % 3 == 0 ? 1 : -1;
+	accident.hurt = -1;
+	if (CGeneral::GetRandomNumber() % 3 == 0) {
+		// the one behind: the other has nothing in front of him when he drives off
+		CVector way = b->GetPosition() - a->GetPosition();
+		accident.hurt = DotProduct(way, a->GetForward()) > 1.0f && DotProduct(way, b->GetForward()) > 0.0f ? 0 : 1;
+	}
 	accident.next = now + 90000;
+}
+
+// can he still get into his car and drive it?
+static bool
+CanDriveOff(CPed *ped, CVehicle *car)
+{
+	return car && !car->pDriver && car->GetStatus() != STATUS_WRECKED && car->m_fHealth > 250.0f && !car->bIsInWater
+		&& !car->IsUpsideDown() && !car->IsOnItsSide() && !TowOn(car) && !IsHeldUp(car)
+		&& (car->GetPosition() - ped->GetPosition()).MagnitudeSqr() < sq(60.0f);
+}
+
+static bool
+OutOfSight(CEntity *entity)
+{
+	CVector pos = entity->GetPosition();
+	return (pos - FindPlayerCoors()).MagnitudeSqr() > sq(90.0f) || !TheCamera.IsSphereVisible(pos, 3.0f);
+}
+
+// straight into the seat, only where nobody sees it
+static void
+PutInCar(CPed *ped, CVehicle *car)
+{
+	ped->bIsDucking = false;
+	ped->SetIdle();
+	Order(ped, OBJECTIVE_ENTER_CAR_AS_DRIVER, car);
+	ped->WarpPedIntoCar(car);
 }
 
 static void
 EndAccident(void)
 {
+	bool deadly = DeadlyAccident();
 	for (int i = 0; i < 2; i++) {
 		CPed *ped = AccidentPed(i);
+		CVehicle *car = AccidentCar(i);
 		if (ped && !ped->DyingOrDead() && !ped->InVehicle() && !Fighting(ped) && !Fleeing(ped) && ped->IsPedInControl()) {
+			ped->bIsDucking = false;
 			ped->ClearObjective();
 			ped->m_prevObjective = OBJECTIVE_NONE;
-			ped->SetWanderPath(CGeneral::GetRandomNumber() & 7);
+			// Called off before he got back to his car: it must not stay behind as well
+			if (deadly && i != accident.hurt && CanDriveOff(ped, car)) {
+				if (OutOfSight(ped) && OutOfSight(car))
+					PutInCar(ped, car);
+				else
+					Order(ped, OBJECTIVE_ENTER_CAR_AS_DRIVER, car); // UpdateIdleDrivers sends him off
+			} else
+				ped->SetWanderPath(CGeneral::GetRandomNumber() & 7);
 		}
 		// called off half way: whoever still sits in his car was told to stand there
-		CVehicle *car = AccidentCar(i);
 		if (car && car->pDriver && !car->pDriver->IsPlayer()
 			&& (car->AutoPilot.m_nCarMission == MISSION_NONE || car->AutoPilot.m_nCruiseSpeed == 0)
 			&& car->GetStatus() != STATUS_WRECKED) {
@@ -2213,6 +2277,103 @@ EndAccident(void)
 		accident.ped[i] = accident.car[i] = -1;
 	}
 	accident.stage = ACC_NONE;
+	accident.hurt = -1;
+}
+
+static void
+StartDriving(CVehicle *car)
+{
+	// getting in may already have set him cruising, but at speed 0
+	if (car->AutoPilot.m_nCarMission != MISSION_NONE && car->AutoPilot.m_nCruiseSpeed != 0)
+		return;
+	car->SetStatus(STATUS_PHYSICS);
+	CCarCtrl::JoinCarWithRoadSystem(car);
+	car->AutoPilot.m_nCarMission = MISSION_CRUISE;
+	car->AutoPilot.m_nTempAction = TEMPACT_NONE;
+	car->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
+	car->AutoPilot.m_nCruiseSpeed = 12;
+}
+
+// One of them died. The other looks at the body, then he gets back into his car and
+// drives off. The body and the wreck may be gone by then, that doesn't stop him.
+static void
+UpdateSurvivor(uint32 now)
+{
+	CPed *ped = AccidentPed(1 - accident.hurt), *victim = AccidentPed(accident.hurt);
+	CVehicle *car = AccidentCar(1 - accident.hurt);
+	if (!ped || ped->DyingOrDead() || !car || car->GetStatus() == STATUS_WRECKED || (car->pDriver && car->pDriver != ped)
+		|| !AccidentAllowed() || (car->GetPosition() - FindPlayerCoors()).MagnitudeSqr() > sq(200.0f)) {
+		EndAccident();
+		return;
+	}
+	// something else keeps him busy, he goes to his car after that
+	if (Fleeing(ped) || Fighting(ped)) {
+		ped->bIsDucking = false;
+		if (accident.stage != ACC_LEAVE) {
+			accident.stage = ACC_LEAVE;
+			accident.until = now + 90000;
+		}
+		accident.ordered = 0;
+		if (now >= accident.until)
+			EndAccident();
+		return;
+	}
+	bool late = now >= accident.until;
+	float dist = victim ? (ped->GetPosition() - victim->GetPosition()).Magnitude2D() : 100.0f;
+
+	switch (accident.stage) {
+	case ACC_WAIT: // on his way to the body
+		if (!ped->IsPedInControl() && !late)
+			break;
+		if (victim && (dist < ACC_REACH || (late && dist < 6.0f))) {
+			StandFacing(ped, victim->GetPosition());
+			ped->SetLookFlag(victim, true);
+			ped->SetLookTimer(ACC_KNEEL);
+			ped->bIsDucking = true; // kneels down, see CPed::SetMoveAnim
+			ped->Say(SOUND_PED_ACCIDENTREACTION1);
+			accident.stage = ACC_CHECK;
+			accident.until = now + ACC_KNEEL;
+		} else if (!victim || late) {
+			accident.stage = ACC_LEAVE;
+			accident.until = now + 90000;
+			accident.ordered = 0;
+		} else if (ped->m_objective != OBJECTIVE_GOTO_CHAR_ON_FOOT)
+			Order(ped, OBJECTIVE_GOTO_CHAR_ON_FOOT, victim);
+		break;
+
+	case ACC_CHECK:
+		if (!late)
+			break;
+		ped->bIsDucking = false;
+		ped->ClearLookFlag();
+		accident.stage = ACC_LEAVE;
+		accident.until = now + 90000;
+		accident.ordered = 0;
+		break;
+
+	case ACC_LEAVE:
+		if (ped->InVehicle() && ped->m_nPedState == PED_DRIVING && car->pDriver == ped) {
+			StartDriving(car);
+			EndAccident();
+			break;
+		}
+		if (late) {
+			EndAccident();
+			break;
+		}
+		if (!ped->IsPedInControl())
+			break;
+		if (ped->m_objective != OBJECTIVE_ENTER_CAR_AS_DRIVER || !accident.ordered || now - accident.ordered > 12000) {
+			// a new try now and then, in case he got caught on something
+			ped->ClearObjective();
+			ped->m_prevObjective = OBJECTIVE_NONE;
+			Order(ped, OBJECTIVE_ENTER_CAR_AS_DRIVER, car);
+			accident.ordered = now;
+		}
+		if (accident.until - now < 65000 && CanDriveOff(ped, car) && OutOfSight(ped) && OutOfSight(car))
+			PutInCar(ped, car);
+		break;
+	}
 }
 
 // two drivers who have nowhere to go any more
@@ -2221,15 +2382,17 @@ UpdateAccident(uint32 now)
 {
 	if (accident.stage == ACC_NONE)
 		return;
+	if (DeadlyAccident()) {
+		UpdateSurvivor(now);
+		return;
+	}
 	CPed *ped[2] = { AccidentPed(0), AccidentPed(1) };
 	CVehicle *car[2] = { AccidentCar(0), AccidentCar(1) };
-	for (int i = 0; i < 2; i++) {
-		bool down = i == accident.hurt && accident.stage >= ACC_WAIT;
-		if (!ped[i] || !car[i] || (!down && (ped[i]->DyingOrDead() || Fleeing(ped[i])))) {
+	for (int i = 0; i < 2; i++)
+		if (!ped[i] || !car[i] || ped[i]->DyingOrDead() || Fleeing(ped[i])) {
 			EndAccident();
 			return;
 		}
-	}
 	if (!AccidentAllowed() || (car[0]->GetPosition() - FindPlayerCoors()).MagnitudeSqr() > sq(200.0f)) {
 		EndAccident();
 		return;
@@ -2249,6 +2412,7 @@ UpdateAccident(uint32 now)
 
 	case ACC_MEET:
 		if (late) {
+			accident.hurt = -1; // nobody died, both of them drive on
 			accident.stage = ACC_LEAVE;
 			accident.until = now + 25000;
 			break;
@@ -2264,7 +2428,7 @@ UpdateAccident(uint32 now)
 		if (accident.hurt >= 0) {
 			CPed *victim = ped[accident.hurt];
 			accident.stage = ACC_WAIT;
-			accident.until = now + 40000;
+			accident.until = now + 12000;
 			victim->m_fHealth = 0.0f; // medics only come for those
 			victim->SetDie();
 			gAccidentManager.ReportAccident(victim);
@@ -2307,7 +2471,6 @@ UpdateAccident(uint32 now)
 		break;
 
 	case ACC_FIGHT:
-	case ACC_WAIT:
 		if (!late)
 			break;
 		for (int i = 0; i < 2; i++)
@@ -2322,19 +2485,8 @@ UpdateAccident(uint32 now)
 	case ACC_LEAVE: {
 		int left = 0;
 		for (int i = 0; i < 2; i++) {
-			// the hurt one walks away once the medics are done with him
-			if (ped[i]->DyingOrDead() || i == accident.hurt)
-				continue;
 			if (ped[i]->InVehicle() && ped[i]->m_nPedState == PED_DRIVING && car[i]->pDriver == ped[i]) {
-				// getting in may already have set him cruising, but at speed 0
-				if (car[i]->AutoPilot.m_nCarMission == MISSION_NONE || car[i]->AutoPilot.m_nCruiseSpeed == 0) {
-					car[i]->SetStatus(STATUS_PHYSICS);
-					CCarCtrl::JoinCarWithRoadSystem(car[i]);
-					car[i]->AutoPilot.m_nCarMission = MISSION_CRUISE;
-					car[i]->AutoPilot.m_nTempAction = TEMPACT_NONE;
-					car[i]->AutoPilot.m_nDrivingStyle = DRIVINGSTYLE_AVOID_CARS;
-					car[i]->AutoPilot.m_nCruiseSpeed = 12;
-				}
+				StartDriving(car[i]);
 				continue;
 			}
 			left++;
