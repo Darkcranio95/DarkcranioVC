@@ -665,6 +665,9 @@ bool LoadINISettings()
 	ReadIniIfExists("SmartAI", "RoadRage", &SmartAI::RoadRage);
 	ReadIniIfExists("SmartAI", "AmbientCrime", &SmartAI::AmbientCrime);
 	ReadIniIfExists("SmartAI", "Crew", &SmartAI::Crew);
+	ReadIniIfExists("SmartAI", "CrewSwim", &SmartAI::CrewSwim);
+	ReadIniIfExists("SmartAI", "CrewPilots", &SmartAI::CrewPilots);
+	ReadIniIfExists("SmartAI", "CrewStepsAside", &SmartAI::CrewStepsAside);
 	ReadIniIfExists("SmartAI", "CrewLog", &SmartAI::CrewLog);
 	ReadIniIfExists("SmartAI", "SmartRoadblocks", &SmartAI::SmartRoadblocks);
 	ReadIniIfExists("SmartAI", "WantedDescription", &SmartAI::WantedDescription);
@@ -872,6 +875,9 @@ void SaveINISettings()
 	StoreIni("SmartAI", "RoadRage", SmartAI::RoadRage);
 	StoreIni("SmartAI", "AmbientCrime", SmartAI::AmbientCrime);
 	StoreIni("SmartAI", "Crew", SmartAI::Crew);
+	StoreIni("SmartAI", "CrewSwim", SmartAI::CrewSwim);
+	StoreIni("SmartAI", "CrewPilots", SmartAI::CrewPilots);
+	StoreIni("SmartAI", "CrewStepsAside", SmartAI::CrewStepsAside);
 	StoreIni("SmartAI", "CrewLog", SmartAI::CrewLog);
 	StoreIni("SmartAI", "SmartRoadblocks", SmartAI::SmartRoadblocks);
 	StoreIni("SmartAI", "WantedDescription", SmartAI::WantedDescription);
@@ -1275,6 +1281,7 @@ DebugMenuPopulate(void)
 			CHud::SetHelpMessage(text, true);
 		});
 		DebugMenuAddCmd("Debug", "Car check (writes carcheck.txt)", SmartAI::CarCheck);
+		DebugMenuAddCmd("Debug", "Picture check (writes picturecheck.txt)", SmartAI::PictureCheck);
 		DebugMenuAddCmd("Spawn", "Spawn Stinger", [](){ SpawnCar(MI_STINGER); });
 		DebugMenuAddCmd("Spawn", "Spawn Infernus", [](){ SpawnCar(MI_INFERNUS); });
 		DebugMenuAddCmd("Spawn", "Spawn Cheetah", [](){ SpawnCar(MI_CHEETAH); });

@@ -186,7 +186,7 @@ DiscordRPC::Update()
 		discordPresence.instance = 1;
 	} else {
 		missionName.clear();
-		auto player = CWorld::Players[CWorld::PlayerInFocus];
+		auto &player = CWorld::Players[CWorld::PlayerInFocus];
 		const auto z1 = CTheZones::FindSmallestNavigationZoneForPosition(&player.GetPos(), true, false);
 		const auto z2 = CTheZones::FindSmallestNavigationZoneForPosition(&player.GetPos(), false, true);
 		if(!z1 && !z2) return;

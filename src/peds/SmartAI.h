@@ -28,6 +28,9 @@ namespace SmartAI
 	extern bool RoadRage;       // rammed drivers get out
 	extern bool AmbientCrime;   // muggings, car thefts, police chases
 	extern bool Crew;           // hire gang members
+	extern bool CrewSwim;       // they swim, shoot from the water and take boats
+	extern bool CrewPilots;     // and fly after you in helicopters
+	extern bool CrewStepsAside; // out of your way when you walk into them
 	extern bool CrewLog;        // writes crew.log: what every man does and why
 	extern bool SmartRoadblocks;// on your route, with a gap
 	extern bool WantedDescription; // new look and new car end the search
@@ -65,15 +68,22 @@ namespace SmartAI
 	int StandingTaxis(void);    // they must not take the places of the traffic
 
 	bool IsCrew(CPed *ped);
+	bool CanSwim(CPed *ped);                             // somebody else than you who does not drown
+	void StartSwim(CPed *ped);
+	void Swim(CPed *ped);                                // every frame, moves and animates him
+	bool Wades(CPed *ped);                               // on his way into the water, no way finding
+	bool KeepVehicle(CVehicle *car);                     // do not remove, the crew is in it
 	bool BusyOnFoot(CPed *cop); // keep this officer out of his car for now
 	bool IsHeldUp(CVehicle *car); // one of the crew is about to throw the driver out
 	bool IsOffLimits(CPed *ped, CPed *enemy);
 	bool WalkAroundCar(CPed *ped, CVehicle *car, CVector &dest);
+	int HeliDoor(CPed *ped, CVehicle *heli, CVector &dest); // 0: not for him, 1: walk to dest, 2: nothing to do now
 	bool Walks(CPed *ped);                               // finds his own way on foot
 	bool FindWay(CPed *ped, const CVector &goal, CVector &next); // true: head for "next" for now
 	bool NearEnough(CPed *ped, const CVector &goal, float dist); // somebody stands on the spot
 	bool OnDetour(CPed *ped);                            // walks round something right now
 	int WalkPace(CPed *ped, int pace);
+	bool CrewSprints(CPed *ped, float dist);
 	float WalkHeading(CPed *ped);
 	bool Bumped(CPed *ped, CEntity *what);               // true: he deals with it himself
 	bool Unstick(CPed *ped);
@@ -113,6 +123,7 @@ namespace SmartAI
 	void SpawnCrewMan(void);                             // debug menu
 	void StageAccident(void);                            // debug menu
 	void CarCheck(void);                                 // debug menu
+	void PictureCheck(void);                             // debug menu
 	void ToggleDriving(void);                            // debug menu
 	void ToggleWalking(void);                            // debug menu
 	void TowMyCar(void);                                 // debug menu

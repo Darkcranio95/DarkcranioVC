@@ -62,6 +62,8 @@ TowPart(CEntity *entity)
 bool
 Ghost(CEntity *a, CEntity *b)
 {
+	if (a->IsPed() && b->IsPed())
+		return LetsYouThrough((CPed*)a, (CPed*)b);
 	return a->IsVehicle() && b->IsVehicle() && TowPart(a) && TowPart(b);
 }
 

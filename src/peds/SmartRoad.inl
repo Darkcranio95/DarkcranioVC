@@ -2227,6 +2227,52 @@ Hopeless(CVehicle *car)
 		|| pilot.tries >= 3 && (car->GetPosition() - pilot.triedAt).MagnitudeSqr2D() < sq(15.0f);
 }
 
+// debug menu: writes what is drawn around the camera into picturecheck.txt, for surfaces that
+// should not be there. "BOTH" is a far model that is drawn although its near one is there too.
+void
+PictureCheck(void)
+{
+	FILE *f = fopen("picturecheck.txt", "a");
+	if (!f)
+		return;
+	CVector cam = TheCamera.GetPosition(), fwd = TheCamera.GetForward(), me = FindPlayerCoors();
+	fprintf(f, "---- %02d:%02d player %.1f %.1f %.1f camera %.1f %.1f %.1f looks %.3f %.3f %.3f fov %.1f, streaming %d of %d MB\n",
+		CClock::GetHours(), CClock::GetMinutes(), me.x, me.y, me.z, cam.x, cam.y, cam.z, fwd.x, fwd.y, fwd.z, CDraw::GetFOV(),
+		(int)(CStreaming::ms_memoryUsed >> 20), (int)(CStreaming::ms_memoryAvailable >> 20));
+	int count = 0;
+	for (int level = 0; level < NUM_LEVELS; level++)
+		for (CPtrNode *node = CWorld::GetBigBuildingList((eLevelName)level).first; node; node = node->next) {
+			CEntity *e = (CEntity*)node->item;
+			CBaseModelInfo *base = CModelInfo::GetModelInfo(e->GetModelIndex());
+			if (!base || !base->IsSimple())
+				continue;
+			CSimpleModelInfo *mi = (CSimpleModelInfo*)base, *twin = mi->GetRelatedModel();
+			float dist = (e->GetPosition() - cam).Magnitude();
+			if (dist > 300.0f)
+				continue;
+			bool drawn = !e->bOffscreen && e->m_rwObject;
+			count++;
+			fprintf(f, "far %s %d at %.1f %.1f %.1f, %.0f m, drawn %d alpha %d, hidden below %.0f m, near one %s loaded %d alpha %d%s\n",
+				mi->GetModelName(), e->GetModelIndex(), e->GetPosition().x, e->GetPosition().y, e->GetPosition().z, dist, (int)drawn,
+				(int)mi->m_alpha, twin ? mi->GetNearDistance() : 0.0f, twin ? twin->GetModelName() : "-",
+				twin ? (int)(twin->GetRwObject() != nil) : 0, twin ? (int)twin->m_alpha : 0,
+				drawn && twin && twin->GetRwObject() && dist < mi->GetNearDistance() ? " BOTH" : drawn && twin && !twin->GetRwObject() ? " NEAR ONE MISSING" : "");
+		}
+	for (int i = 0; i < CRenderer::GetNumVisibleEntities(); i++) {
+		CEntity *e = CRenderer::GetVisibleEntity(i);
+		if (!e || (e->GetPosition() - cam).MagnitudeSqr() > sq(120.0f))
+			continue;
+		count++;
+		fprintf(f, "%s %s %d at %.1f %.1f %.1f, %.0f m\n", e->IsVehicle() ? "vehicle" : e->IsPed() ? "ped" : e->IsObject() ? "object" : "map",
+			CModelInfo::GetModelInfo(e->GetModelIndex())->GetModelName(), e->GetModelIndex(), e->GetPosition().x, e->GetPosition().y,
+			e->GetPosition().z, (e->GetPosition() - cam).Magnitude());
+	}
+	fclose(f);
+	static char text[64];
+	sprintf(text, "Wrote %d things to picturecheck.txt", count);
+	TowSays(text, true);
+}
+
 // debug menu: writes what the cars around you are up to into carcheck.txt
 void
 CarCheck(void)

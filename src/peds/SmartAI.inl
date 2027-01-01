@@ -41,6 +41,12 @@
 #include "Wanted.h"
 #include "Weather.h"
 #include "WaterLevel.h"
+#include "Boat.h"
+#include "Bones.h"
+#include "AnimBlendClumpData.h"
+#include "Floater.h"
+#include "Fire.h"
+#include "ModelIndices.h"
 #include "World.h"
 #include "Zones.h"
 #include "PedPlacement.h"
@@ -51,6 +57,7 @@
 #include "Accident.h"
 #include "EventList.h"
 #include "Particle.h"
+#include "Renderer.h"
 #include "SpecialFX.h"
 #include "VehicleModelInfo.h"
 #include "Weapon.h"
@@ -72,6 +79,9 @@ bool CityRoutines = true;
 bool RoadRage = true;
 bool AmbientCrime = true;
 bool Crew = true;
+bool CrewSwim = true;
+bool CrewPilots = true;
+bool CrewStepsAside = true;
 bool CrewLog = false;
 bool SmartRoadblocks = true;
 bool WantedDescription = true;

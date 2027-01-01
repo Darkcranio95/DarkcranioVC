@@ -110,7 +110,8 @@ WalkerOf(CPed *ped)
 bool
 Walks(CPed *ped)
 {
-	return SmartWalking && Enabled && !ped->IsPlayer() && ped->CharCreatedBy == RANDOM_CHAR && !ped->InVehicle();
+	return SmartWalking && Enabled && !ped->IsPlayer() && ped->CharCreatedBy == RANDOM_CHAR && !ped->InVehicle()
+		&& !ped->bIsSwimming && !Wades(ped);
 }
 
 // in a hurry: medics, firemen, the crew, anybody who chases or runs
@@ -188,6 +189,34 @@ AddBox(WalkBoxes &boxes, const CVector &at, CVector ahead, float length, float w
 	box.z = at.z;
 }
 
+// The box around a helicopter is as wide as its widest part and also covers the place to get in.
+// So slice by slice, from the balls it collides with.
+static void
+AddHeli(WalkBoxes &boxes, CPed *ped, CVehicle *heli)
+{
+	const float slice = 1.5f;
+	CColModel *col = heli->GetColModel();
+	CVector door = CPed::GetPositionToOpenCarDoor(heli, ped->m_vehDoor) - heli->GetPosition();
+	float doorAt = DotProduct(door, heli->GetForward()), doorSide = Abs(DotProduct(door, heli->GetRight()));
+	for (float y = col->boundingBox.min.y; y < col->boundingBox.max.y; y += slice) {
+		float end = Min(y + slice, col->boundingBox.max.y), half = 0.0f;
+		for (int k = 0; k < col->numSpheres; k++) {
+			const CColSphere &ball = col->spheres[k];
+			if (ball.center.y + ball.radius > y && ball.center.y - ball.radius < end)
+				half = Max(half, Abs(ball.center.x) + ball.radius);
+		}
+		if (col->numSpheres == 0)
+			half = col->boundingBox.max.x;
+		if (half == 0.0f)
+			continue;
+		half += 0.42f;
+		if (doorAt > y - 0.8f && doorAt < end + 0.8f)
+			half = Min(half, Max(doorSide - 0.35f, 0.5f));
+		AddBox(boxes, heli->GetMatrix() * CVector(0.0f, (y + end) * 0.5f, 0.0f), heli->GetForward(),
+			(end - y) * 0.5f + (y == col->boundingBox.min.y || end == col->boundingBox.max.y ? 0.42f : 0.05f), half);
+	}
+}
+
 // cars that stand and people who stand, and where he bumped into something
 static void
 FindBoxes(CPed *ped, Walker &w, const CVector &middle, float range, WalkBoxes &boxes)
@@ -204,6 +233,10 @@ FindBoxes(CPed *ped, Walker &w, const CVector &middle, float range, WalkBoxes &b
 			|| (car->GetPosition() - middle).MagnitudeSqr2D() > sq(range + 4.0f) || car->GetMoveSpeed().MagnitudeSqr() > sq(0.03f))
 			continue;
 		CBox &size = car->GetColModel()->boundingBox;
+		if (car == ped->m_carInObjective && ped->m_nPedState == PED_SEEK_CAR && IsHeli(car) && car->GetUp().z > 0.7f) {
+			AddHeli(boxes, ped, car); // its true shape, the doors are close to it
+			continue;
+		}
 		CVector centre = car->GetMatrix() * ((size.min + size.max) * 0.5f);
 		float half = Abs(car->GetUp().z) > 0.5f ? (size.max.x - size.min.x) * 0.5f : (size.max.z - size.min.z) * 0.5f;
 		AddBox(boxes, centre, car->GetForward(), (size.max.y - size.min.y) * 0.5f + 0.42f, half + 0.42f);
@@ -913,9 +946,18 @@ NearEnough(CPed *ped, const CVector &goal, float dist)
 }
 
 // the game picked a speed for him
+// The crew sprints for anything that is not next to them, and they do not get tired like you.
+bool
+CrewSprints(CPed *ped, float dist)
+{
+	return Enabled && Crew && IsCrew(ped) && !Fighting(ped) && dist > (ped->m_nMoveState == PEDMOVE_SPRINT ? 5.0f : 9.0f);
+}
+
 int
 WalkPace(CPed *ped, int pace)
 {
+	if (pace == PEDMOVE_RUN && CrewSprints(ped, (ped->m_vecSeekPos - ped->GetPosition()).Magnitude2D()))
+		pace = PEDMOVE_SPRINT;
 	if (!Walks(ped))
 		return pace;
 	Walker &w = WalkerOf(ped);
@@ -1085,6 +1127,10 @@ Bumped(CPed *ped, CEntity *what)
 	uint32 now = CTimer::GetTimeInMilliseconds();
 	if (Fleeing(ped))
 		return false;
+	if (what->IsVehicle() && ped->m_nPedState == PED_SEEK_CAR && what == ped->m_carInObjective && IsHeli((CVehicle*)what)) {
+		w.check = Min(w.check, now); // on along its side, not all the way round it
+		return true;
+	}
 	if (ped->m_vecDamageNormal.z > 0.7f && !what->IsPed())
 		return true; // a slope or a step
 	if (now < w.noWay && !w.hop)
@@ -1152,6 +1198,131 @@ ResetWalking(void)
 	memset(walkCells, 0, sizeof(walkCells));
 	walkPlan.ped = -1;
 	walkRouteNext = 0;
+}
+
+// ------------------------------------------------------------- out of your way
+// The crew stands within 2 m of you, eight of them are a closed ring. Whoever is in the way when you walk
+// steps to the side, and if he can't, you get past him anyway.
+
+#define STEP_MS 900
+#define STEP_FAR 1.25f
+
+static bool
+YourWay(CPlayerPed *player, CVector2D &dir)
+{
+	if (player->InVehicle() || player->bIsSwimming || !player->IsPedInControl())
+		return false;
+	// what you press, not how he moves: he stands still when he is blocked
+	CPad *pad = CPad::GetPad(0);
+	float side = pad->GetPedWalkLeftRight(), ahead = pad->GetPedWalkUpDown();
+	if (Abs(side) + Abs(ahead) < 30.0f)
+		return false;
+	float heading = CGeneral::GetRadianAngleBetweenPoints(0.0f, 0.0f, -side, ahead) - TheCamera.Orientation;
+	dir = CVector2D(-Sin(heading), Cos(heading));
+	return true;
+}
+
+static bool
+StepAway(int i, CPed *ped, CPlayerPed *player, const CVector2D &dir, bool fast, uint32 now)
+{
+	static const float turns[] = { 80.0f, 55.0f, 105.0f, 30.0f, -80.0f, -55.0f, -105.0f, -30.0f, 0.0f };
+	CVector foot = ped->GetPosition(), me = player->GetPosition();
+	foot.z -= WALK_FEET;
+	CVector2D right(dir.y, -dir.x), off(foot.x - me.x, foot.y - me.y);
+	float side = off.x * right.x + off.y * right.y >= 0.0f ? 1.0f : -1.0f; // on the side where he stands already
+	WalkBoxes boxes;
+	FindBoxes(ped, WalkerOf(ped), ped->GetPosition(), 3.0f, boxes);
+	CVector best(0.0f, 0.0f, 0.0f);
+	float bestCost = 2.0f;
+	for (int k = 0; k < (int)ARRAY_SIZE(turns); k++) {
+		float turn = DEGTORAD(turns[k]) * side, ahead = Cos(turn), out = Sin(turn);
+		CVector2D way(dir.x * ahead + right.x * out, dir.y * ahead + right.y * out);
+		CVector spot(foot.x + way.x * STEP_FAR, foot.y + way.y * STEP_FAR, foot.z);
+		int budget = 1;
+		WalkCell &cell = CellAt(CellIndex(spot.x), CellIndex(spot.y), foot.z, budget);
+		if ((cell.flags & (CELL_WALL | CELL_HOLE | CELL_LATER)) || Abs(cell.z - foot.z) > 0.5f || !SameSide(foot, spot))
+			continue;
+		CVector2D there(spot.x - me.x, spot.y - me.y);
+		float clear = Abs(there.x * right.x + there.y * right.y);
+		float cost = Max(0.95f - clear, 0.0f) * 2.0f + k * 0.03f;
+		for (int b = boxes.bumps; b < boxes.count; b++) {
+			const WalkBox &box = boxes.box[b];
+			float dx = spot.x - box.at.x, dy = spot.y - box.at.y;
+			if (Abs(dx * box.ahead.x + dy * box.ahead.y) < box.length && Abs(dx * box.ahead.y - dy * box.ahead.x) < box.width)
+				cost += box.length > 0.6f ? 3.0f : 0.7f; // a car, or a mate who has to move as well
+		}
+		if (cost < bestCost) {
+			bestCost = cost;
+			best = spot;
+		}
+	}
+	if (bestCost >= 2.0f)
+		return false;
+	best.z = ped->GetPosition().z;
+	DropOrder(ped);
+	ped->SetObjectiveTimer(STEP_MS); // the follow code would call him back at once
+	ped->SetSeek(best, 0.35f);
+	// the game's own way to go round something: straight there, and no quarrel about the bump
+	ped->m_actionX = best.x;
+	ped->m_actionY = best.y;
+	ped->m_nPedStateTimer = now + STEP_MS;
+	ped->SetMoveState(fast ? PEDMOVE_RUN : PEDMOVE_WALK);
+	WalkerOf(ped).points = 0;
+	WalkerOf(ped).hurry = fast ? now + STEP_MS : 0;
+	crewStep[i] = now + STEP_MS;
+	return true;
+}
+
+static void
+CrewMakesWay(uint32 now)
+{
+	static CVector youWere;
+	static uint32 youWereAt;
+	CPlayerPed *player = FindPlayerPed();
+	CVector2D dir;
+	if (!Crew || !CrewStepsAside || !YourWay(player, dir)) {
+		memset(crewTouch, 0, sizeof(crewTouch));
+		youWereAt = now;
+		return;
+	}
+	// a crowd shuffles about and pushes you back and forth
+	static CVector2D youWent;
+	CVector2D gone(player->GetPosition().x - youWere.x, player->GetPosition().y - youWere.y);
+	if (gone.x * dir.x + gone.y * dir.y > 0.6f || dir.x * youWent.x + dir.y * youWent.y < 0.5f || gone.Magnitude() > 3.0f) {
+		youWent = dir;
+		youWere = player->GetPosition();
+		youWereAt = now;
+	}
+	bool stuck = now > youWereAt && now - youWereAt > 900;
+	float speed = player->GetMoveSpeed().Magnitude2D() * 50.0f;
+	bool fast = player->m_nMoveState == PEDMOVE_RUN || player->m_nMoveState == PEDMOVE_SPRINT;
+	for (int i = 0; i < CREW_SIZE; i++) {
+		CPed *ped = CrewPed(i);
+		if (!ped || ped->InVehicle() || ped->DyingOrDead() || ped->bIsSwimming || ped->m_attachedTo
+			|| Abs(ped->GetPosition().z - player->GetPosition().z) > 1.2f) {
+			crewTouch[i] = 0;
+			continue;
+		}
+		CVector2D off(ped->GetPosition().x - player->GetPosition().x, ped->GetPosition().y - player->GetPosition().y);
+		float dist = off.Magnitude(), ahead = off.x * dir.x + off.y * dir.y, side = Abs(off.x * dir.y - off.y * dir.x);
+		if ((crewThin[i] > now || stuck) && dist < 0.8f)
+			crewThin[i] = now + 200; // until you are out of him again
+		if (ahead <= 0.0f || side > 0.75f || dist > 1.2f + 0.2f * Min(speed, 8.0f)) {
+			crewTouch[i] = 0;
+			continue;
+		}
+		if (dist > 0.95f)
+			crewTouch[i] = 0;
+		else if (!crewTouch[i])
+			crewTouch[i] = now;
+		else if (now - crewTouch[i] > 450)
+			crewThin[i] = now + 200;
+		if ((crewStep[i] > now && crewStep[i] - now < 2000) || !ped->IsPedInControl() || Fighting(ped)
+			|| ped->m_nPedState == PED_ATTACK || ped->m_nPedState == PED_AIM_GUN || (ped->m_nPedState == PED_SEEK_CAR && dist > 0.95f))
+			continue;
+		if (StepAway(i, ped, player, dir, fast || (crewTouch[i] && now - crewTouch[i] > 200), now))
+			CrewNote(i, "steps out of your way");
+	}
 }
 
 // every frame

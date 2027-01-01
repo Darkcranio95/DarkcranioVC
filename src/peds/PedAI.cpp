@@ -780,6 +780,10 @@ CPed::RestorePreviousObjective(void)
 void
 CPed::ProcessObjective(void)
 {
+#ifdef CUSTOM_SWIMMING
+	if (bIsSwimming && !IsPlayer())
+		return; // SmartAI decides where he swims
+#endif
 	if (bClearObjective && (IsPedInControl() || m_nPedState == PED_DRIVING)) {
 		ClearObjective();
 		bClearObjective = false;
@@ -1130,7 +1134,7 @@ CPed::ProcessObjective(void)
 						} else {
 							SetSeek(m_pedInObjective, safeDistance);
 							if (distWithTargetSc >= 5.0f) {
-								if (m_leader && m_leader->m_nMoveState == PEDMOVE_SPRINT)
+								if (m_leader && m_leader->m_nMoveState == PEDMOVE_SPRINT || SmartAI::CrewSprints(this, distWithTargetSc))
 									SetMoveState(PEDMOVE_SPRINT);
 								else
 									SetMoveState(PEDMOVE_RUN);
@@ -1297,7 +1301,7 @@ CPed::ProcessObjective(void)
 						if (m_carInObjective && m_carInObjective->m_fHealth > 0.0f) {
 							distWithTarget = m_carInObjective->GetPosition() - GetPosition();
 							if (!bInVehicle) {
-								if ((SmartAI::IsCrew(this) ? 3 : nEnterCarRangeMultiplier) * ENTER_CAR_MAX_DIST < distWithTarget.Magnitude()) {
+								if ((SmartAI::IsCrew(this) ? 5 : nEnterCarRangeMultiplier) * ENTER_CAR_MAX_DIST < distWithTarget.Magnitude()) {
 									if (!m_carInObjective->pDriver && !m_carInObjective->GetIsOnScreen() && !GetIsOnScreen())
 										WarpPedToNearEntityOffScreen(m_carInObjective);
 

@@ -1014,7 +1014,7 @@ void CGame::Process(void)
 #endif
 
 	if (bRequestAutosave) {
-		auto playerInfo = CWorld::Players[CWorld::PlayerInFocus];
+		auto &playerInfo = CWorld::Players[CWorld::PlayerInFocus]; // no copy: its destructor frees the collision of the Voodoo
 		if (!CReplay::IsPlayingBack() && !playerInfo.m_pPed->bInVehicle &&
 			!playerInfo.IsRestartingAfterArrest() &&
 			!playerInfo.IsRestartingAfterDeath() &&

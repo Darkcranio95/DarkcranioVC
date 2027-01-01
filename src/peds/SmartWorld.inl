@@ -545,6 +545,9 @@ static uint32 crewGoalAt[CREW_SIZE];   // and when
 static int32 crewAvoid[CREW_SIZE];     // vehicle he could not reach
 static uint32 crewAvoidUntil[CREW_SIZE];
 static uint32 crewNoRide[CREW_SIZE];   // since when he finds nothing, 0 = has something
+static uint32 crewStep[CREW_SIZE];     // steps out of your way until
+static uint32 crewTouch[CREW_SIZE];    // you push against him since
+static uint32 crewThin[CREW_SIZE];     // you can walk through him until
 
 // who the crew goes after
 #define CREW_ENEMIES 8
@@ -566,6 +569,19 @@ IsCrew(CPed *ped)
 {
 	for (int i = 0; i < CREW_SIZE; i++)
 		if (crew[i] != -1 && CrewPed(i) == ped)
+			return true;
+	return false;
+}
+
+// He did not get out of your way in time: there is a wall behind him or a mate.
+static bool
+LetsYouThrough(CPed *a, CPed *b)
+{
+	CPed *other = a->IsPlayer() ? b : b->IsPlayer() ? a : nil;
+	if (!other)
+		return false;
+	for (int i = 0; i < CREW_SIZE; i++)
+		if (crewThin[i] > CTimer::GetTimeInMilliseconds() && crewThin[i] - CTimer::GetTimeInMilliseconds() < 1000 && CrewPed(i) == other)
 			return true;
 	return false;
 }
@@ -708,7 +724,8 @@ GetsCloser(int i, CPed *ped, CVehicle *car, uint32 now)
 		crewGoalAt[i] = now;
 	}
 	// longer when he is there: the door may be on the other side, or somebody else is getting in
-	if (now - crewGoalAt[i] < (dist < 8.0f ? 2 : 1) * CREW_STUCK_MS)
+	// and to a helicopter it may be a long way round the houses
+	if (now - crewGoalAt[i] < (dist < 8.0f ? 2 : car->IsRealHeli() ? 3 : 1) * CREW_STUCK_MS)
 		return true;
 	CrewNote(i, "cannot reach it, gives up", car);
 	crewAvoid[i] = handle;
@@ -716,6 +733,8 @@ GetsCloser(int i, CPed *ped, CVehicle *car, uint32 now)
 	crewGoal[i] = -1;
 	return false;
 }
+
+static void LeaveSea(CPed *ped);
 
 static void
 LeaveCrew(int i)
@@ -726,7 +745,10 @@ LeaveCrew(int i)
 	if (ped && !ped->DyingOrDead()) {
 		ped->SetObjectiveTimer(0);
 		CVehicle *car = ped->InVehicle() ? ped->m_pMyVehicle : nil;
-		if (car && car->pDriver == ped) {
+		if (ped->m_attachedTo || (car && car->pDriver == ped && (car->IsBoat() || car->IsRealHeli()))) {
+			ped->m_leader = nil;
+			LeaveSea(ped);
+		} else if (car && car->pDriver == ped) {
 			// his own car: drive off in it
 			ped->m_leader = nil;
 			CCarCtrl::JoinCarWithRoadSystem(car);
@@ -774,7 +796,7 @@ SetHolding(bool hold)
 		ped->SetObjectiveTimer(0);
 		if (hold) {
 			ped->m_leader = nil;
-			if (!ped->InVehicle() && ped->IsPedInControl())
+			if (!ped->InVehicle() && ped->IsPedInControl() && !ped->bIsSwimming && !ped->m_attachedTo)
 				GuardHere(ped);
 		} else {
 			if (ped->IsPedInControl())
@@ -1153,6 +1175,69 @@ CrewNoteRob(int i, CPed *ped, uint32 now)
 	fclose(f);
 }
 
+static bool IsHeli(CVehicle *car);
+static bool IsAirborne(CVehicle *heli);
+static CVehicle *PlayerBoat(void);
+static bool IsDeep(const CVector2D &at, float depth, float &level, float top);
+
+#define AIR_LOOK_DIST 145.0f
+
+// you sit in something that flies
+static bool
+YouFly(void)
+{
+	CVehicle *car = FindPlayerVehicle();
+	return car && (IsHeli(car) || car->GetModelIndex() == MI_SKIMMER || (car->IsCar() && car->IsRealPlane()));
+}
+
+// A helicopter for him: a seat with a mate, or an empty one. There is no pilot AI for planes.
+static CVehicle*
+FindAircraft(int i, CPed *ped, uint32 now, bool &asDriver)
+{
+	if (!CrewPilots)
+		return nil;
+	static int32 noWay[CREW_SIZE]; // handle + 1 of the one he could not get to
+	CVehiclePool *pool = CPools::GetVehiclePool();
+	CVehicle *best = nil;
+	float bestCost = ped->InVehicle() ? AIR_LOOK_DIST - 30.0f : AIR_LOOK_DIST; // or he gets out and in again
+	for (int n = pool->GetSize() - 1; n >= 0; n--) {
+		CVehicle *heli = pool->GetSlot(n);
+		if (!heli || !IsHeli(heli) || heli == FindPlayerVehicle() || heli->GetStatus() == STATUS_WRECKED || heli->VehicleCreatedBy == MISSION_VEHICLE
+			|| heli->m_fHealth < 400.0f || IsAirborne(heli))
+			continue;
+		if (Avoids(i, heli, now)) {
+			noWay[i] = pool->GetIndex(heli) + 1;
+			continue;
+		}
+		CVector pos = heli->GetPosition(), way = pos - ped->GetPosition();
+		float cost = way.Magnitude(), level;
+		// he sits in a car because there was no way to it: not again and again
+		if (ped->InVehicle() && noWay[i] == pool->GetIndex(heli) + 1 && cost > 20.0f)
+			continue;
+		// not up on a roof, and nobody gets in from the water
+		if (cost >= bestCost || Abs(way.z) > 8.0f || IsDeep(pos, 1.2f, level, pos.z + 1.0f))
+			continue;
+		bool claimed = CrewClaims(heli, OBJECTIVE_ENTER_CAR_AS_DRIVER, ped) != 0, driver = !claimed && !IsCrewCar(heli);
+		if (driver) {
+			if (heli->pDriver || heli->m_nNumGettingIn || !heli->CanPedOpenLocks(ped) || heli->GetMoveSpeed().MagnitudeSqr() > sq(0.02f))
+				continue;
+		} else {
+			int going = Max(CrewClaims(heli, OBJECTIVE_ENTER_CAR_AS_PASSENGER, ped), (int)heli->m_nNumGettingIn - (claimed ? 1 : 0));
+			if (heli->m_nNumPassengers + going >= heli->m_nNumMaxPassengers)
+				continue;
+		}
+		CVector up(0.0f, 0.0f, 0.8f);
+		if (!CWorld::GetIsLineOfSightClear(ped->GetPosition() + up, pos + up, true, false, false, false, false, false))
+			cost += 25.0f;
+		if (cost < bestCost) {
+			best = heli;
+			bestCost = cost;
+			asDriver = driver;
+		}
+	}
+	return best;
+}
+
 // Nearest car or bike: one of the crew's with room left, or a free one.
 // If there is none near, one with a stranger in it.
 static CVehicle*
@@ -1163,10 +1248,20 @@ FindRide(int i, CPed *ped, uint32 now, bool &asDriver, CPed *&mate)
 	float emptyCost = 1000.0f, robbedCost = 1000.0f;
 	asDriver = true;
 	mate = nil;
+	if (YouFly()) {
+		// a car is no good for that, only if there is nothing else
+		CVehicle *heli = FindAircraft(i, ped, now, asDriver);
+		if (heli)
+			return heli;
+		asDriver = true;
+	}
 	for (int n = pool->GetSize() - 1; n >= 0; n--) {
 		CVehicle *car = pool->GetSlot(n);
 		if (!car || !(car->IsCar() || car->IsBike()) || car == FindPlayerVehicle() || car->GetStatus() == STATUS_WRECKED
 			|| car->VehicleCreatedBy == MISSION_VEHICLE || car->bIsLawEnforcer || car->m_fHealth < 400.0f)
+			continue;
+		// a helicopter needs a pilot, one that has gone up is gone. Planes and toys are no use.
+		if (car->IsRealPlane() || (car->IsRealHeli() && (!IsHeli(car) || !CrewPilots || (car->pDriver && IsAirborne(car)))))
 			continue;
 		float dist = (car->GetPosition() - ped->GetPosition()).Magnitude();
 		if (dist > CREW_LOOK_DIST || Avoids(i, car, now))
@@ -1197,6 +1292,8 @@ FindRide(int i, CPed *ped, uint32 now, bool &asDriver, CPed *&mate)
 		// How far he has to run: to where it will stop. One that is coming this way stops next to him.
 		// And nothing behind a wall if there is a choice.
 		float cost = dist;
+		if (IsHeli(car))
+			cost += 15.0f;
 		float speed = car->GetMoveSpeed().Magnitude2D();
 		if (rob && speed > 0.02f) {
 			CVector toPed = ped->GetPosition() - car->GetPosition();
@@ -1230,7 +1327,7 @@ WaitForMate(CVehicle *car, uint32 now)
 		CPed *ped = CrewPed(i);
 		if (ped && !ped->DyingOrDead() && !ped->InVehicle() && ped->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER
 			&& ped->m_carInObjective == car && ped->m_objectiveTimer > now
-			&& (ped->GetPosition() - car->GetPosition()).MagnitudeSqr() < sq(CREW_LOOK_DIST))
+			&& (ped->GetPosition() - car->GetPosition()).MagnitudeSqr() < sq(IsHeli(car) ? 60.0f : CREW_LOOK_DIST))
 			return true;
 	}
 	return false;
@@ -1326,8 +1423,8 @@ GetHiddenRide(uint32 now)
 	CVehicle *car = nil;
 	for (int i = 0; i < CREW_SIZE; i++) {
 		CPed *ped = CrewPed(i);
-		if (!ped || ped->DyingOrDead() || ped->InVehicle() || !ped->IsPedInControl() || !crewNoRide[i]
-			|| ped->GetIsOnScreen() || (ped->GetPosition() - where).Magnitude() < 40.0f)
+		if (!ped || ped->DyingOrDead() || ped->InVehicle() || !ped->IsPedInControl() || !crewNoRide[i] || ped->bIsSwimming || ped->m_attachedTo
+			|| ((ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER || ped->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER) && IsHeli((CVehicle*)ped->m_carInObjective)) || ped->GetIsOnScreen() || (ped->GetPosition() - where).Magnitude() < 40.0f)
 			continue;
 		if (!car && !(car = SpawnHiddenCar(model, where)))
 			return;
@@ -1432,7 +1529,7 @@ DriveBy(int i, uint32 now)
 		return;
 
 	CPed *enemy = nil;
-	float side = 0.0f, best = sq(DRIVEBY_RANGE);
+	float side = 0.0f, best = sq(car->IsCar() && car->IsRealHeli() ? 60.0f : DRIVEBY_RANGE);
 	for (int n = 0; n < CREW_ENEMIES; n++) {
 		if (crewEnemies[n].until <= now)
 			continue;
@@ -1530,10 +1627,17 @@ DriveBy(int i, uint32 now)
 	CEventList::RegisterEvent(EVENT_GUNSHOT, EVENT_ENTITY_PED, ped, ped, 1000);
 }
 
+}
+#include "SmartSea.inl"
+
+namespace SmartAI
+{
 static void
 UpdateCrew(uint32 now)
 {
 	CPlayerPed *player = FindPlayerPed();
+	UpdateSwimmers(now);
+	TidyFlights();
 	if (CrewCount() == 0) {
 		for (int i = 0; i < CREW_SIZE; i++)
 			crew[i] = -1;
@@ -1572,7 +1676,8 @@ UpdateCrew(uint32 now)
 			continue;
 		}
 		float dist = (ped->GetPosition() - FindPlayerCoors()).Magnitude();
-		if (dist > (crewHolding ? 200.0f : 120.0f)) {
+		bool wide = YouFly() || PlayerBoat() || CameOutOfWater(i, now) || DeckOf(ped) || (ped->InVehicle() && ped->m_pMyVehicle && (ped->m_pMyVehicle->IsBoat() || IsHeli(ped->m_pMyVehicle)));
+		if (dist > (wide ? 350.0f : crewHolding ? 200.0f : 120.0f)) {
 			if (!crewLostAt[i])
 				crewLostAt[i] = now;
 			else if (now - crewLostAt[i] > 30000) {
@@ -1581,6 +1686,14 @@ UpdateCrew(uint32 now)
 			}
 		} else
 			crewLostAt[i] = 0;
+
+		if (CrewAtSea(i, ped, dist, now)) {
+			crewNoRide[i] = 0;
+			continue;
+		}
+
+		if (crewStep[i] > now && crewStep[i] - now < 2000)
+			continue; // he is on his way to the side
 
 		// a seat next to you goes before a fight: you got in to leave
 		bool seat = target && !crewHolding && GetsSeat(i, target);
@@ -1624,6 +1737,8 @@ UpdateCrew(uint32 now)
 				Order(ped, OBJECTIVE_LEAVE_CAR, car); // nobody left to drive it
 				continue;
 			}
+			if (car && ChangesRide(i, ped, dist, now))
+				continue;
 			if (ped->m_pMyVehicle && ped->m_pMyVehicle->pDriver == ped)
 				CrewDrive(i, ped, now);
 			else if (ped->m_pMyVehicle && ped->m_pMyVehicle != playerCar && IsCrewCar(ped->m_pMyVehicle)
@@ -1663,8 +1778,17 @@ UpdateCrew(uint32 now)
 		bool toRide = ped->m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER;
 		CVehicle *ride = toDrive || toRide ? (CVehicle*)ped->m_carInObjective : nil;
 
+		// you took off: he leaves the car he was going for if there is a helicopter
+		bool boating = CrewSwim && PlayerBoat(), anyDriver;
+		bool toHeli = driving && YouFly() && ((ride && ride != target && IsHeli(ride)) || FindAircraft(i, ped, now, anyDriver));
+		if (toHeli && ride && ride != target && !IsHeli(ride)) {
+			DropOrder(ped);
+			toDrive = toRide = false;
+			ride = nil;
+		}
+
 		// far behind you and still on foot: no use running to a car here any more
-		if (driving && dist > 70.0f && !ped->GetIsOnScreen()) {
+		if (driving && dist > 70.0f && !ped->GetIsOnScreen() && !toHeli && !boating) {
 			if (!crewNoRide[i])
 				crewNoRide[i] = now;
 			GetHiddenRide(now);
@@ -1719,8 +1843,8 @@ UpdateCrew(uint32 now)
 		// Nothing around: he runs after you and keeps looking.
 		bool asDriver;
 		CPed *mate = nil;
-		ride = driving ? FindRide(i, ped, now, asDriver, mate) : nil;
-		if (driving)
+		ride = driving && !boating ? FindRide(i, ped, now, asDriver, mate) : nil;
+		if (driving && !boating)
 			CrewNoteRob(i, ped, now);
 		if (ride) {
 			CrewNote(i, !asDriver ? "goes to a mate's car" : ride->pDriver ? "robs" : "takes an empty one", ride);
@@ -1744,7 +1868,7 @@ UpdateCrew(uint32 now)
 			crewNoRide[i] = 0;
 		else if (!crewNoRide[i])
 			crewNoRide[i] = now;
-		else if (now - crewNoRide[i] > 3000 && dist > 40.0f)
+		else if (now - crewNoRide[i] > 3000 && dist > 40.0f && !boating)
 			GetHiddenRide(now);
 	}
 }
@@ -3452,6 +3576,7 @@ ResetWorld(void)
 	}
 	crewHolding = false;
 	memset(crewEnemies, 0, sizeof(crewEnemies));
+	ResetSea();
 	roadblockReady = 0;
 	testHours = 0;
 	memset(windUntil, 0, sizeof(windUntil));
@@ -3483,6 +3608,7 @@ UpdateWorld(uint32 now, bool tick)
 	UpdateTow(now);
 	UpdateRoadside(now);
 	UpdateWalking();
+	CrewMakesWay(now);
 	UpdateNight(now, tick);
 
 	// collisions are only known for one frame

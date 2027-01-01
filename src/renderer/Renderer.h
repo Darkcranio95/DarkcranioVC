@@ -58,6 +58,10 @@ public:
 	static float ms_lodDistScale;
 	static bool m_loadingPriority;
 
+	// what the last frame had, for the debug menu
+	static int32 GetNumVisibleEntities(void) { return ms_nNoOfVisibleEntities; }
+	static CEntity *GetVisibleEntity(int32 i) { return ms_aVisibleEntityPtrs[i]; }
+
 	static void Init(void);
 	static void Shutdown(void);
 	static void PreRender(void);

@@ -760,6 +760,12 @@ CPed::SetMoveState(eMoveState state)
 void
 CPed::SetMoveAnim(void)
 {
+#ifdef CUSTOM_SWIMMING
+	if (bIsSwimming && !IsPlayer() && !DyingOrDead()) {
+		SmartAI::Swim(this);
+		return;
+	}
+#endif
 #ifdef CROUCH // AI crouch
 	if (bIsDucking && !IsPlayer()) {
 		CAnimBlendAssociation* curCrouchIdleAssoc = RpAnimBlendClumpGetAssociation(GetClump(), ANIM_STD_CROUCH_IDLE);
@@ -2010,8 +2016,10 @@ CPed::ProcessBuoyancy(void)
 					// on the way up, do not get caught by the water again
 				} else
 #endif
-				if (IsPlayer() && !bIsSwimming && !DyingOrDead()) {
+				if ((IsPlayer() || SmartAI::CanSwim(this)) && !bIsSwimming && !DyingOrDead()) {
 					RemoveWeaponModel(GetWeapon()->GetInfo()->m_nModelId);
+					if (!IsPlayer())
+						SmartAI::StartSwim(this);
 
 					if (bIsDucking) {
 						ClearDuck();
@@ -2045,7 +2053,7 @@ CPed::ProcessBuoyancy(void)
 					bIsInTheAir = false;
 					bAffectedByGravity = false;
 					m_vecMoveSpeed.z = 0.0f;
-				} else if (!IsPlayer() || IsPlayer() && DyingOrDead()) {
+				} else if (!IsPlayer() && !SmartAI::CanSwim(this) || DyingOrDead()) {
 					m_vecMoveSpeed.x = 0.0f;
 					m_vecMoveSpeed.y = 0.0f;
 					m_vecMoveSpeed.z = 0.0f;
@@ -2089,7 +2097,7 @@ CPed::ProcessBuoyancy(void)
 		if (buoyancyImpulse.z / m_fMass > GRAVITY * 0.25f * CTimer::GetTimeStep()) {
 #ifdef CUSTOM_SWIMMING
 			if (bEnableSwimming) {
-				if (IsPlayer() && !bIsSwimming && m_vecMoveSpeed.z < -0.2f) {
+				if ((IsPlayer() || SmartAI::CanSwim(this)) && !bIsSwimming && m_vecMoveSpeed.z < -0.2f) {
 					DMAudio.PlayOneShot(m_audioEntityId, SOUND_SPLASH, 0.0f);
 					CVector aBitForward = 2.2f * m_vecMoveSpeed + GetPosition();
 					float level = 0.0f;
@@ -2099,7 +2107,7 @@ CPed::ProcessBuoyancy(void)
 					CParticleObject::AddObject(POBJECT_PED_WATER_SPLASH, aBitForward, CVector(0.0f, 0.0f, 0.1f), 0.0f, 200, color, true);
 					nGenerateRaindrops = CTimer::GetTimeInMilliseconds() + 80;
 					nGenerateWaterCircles = CTimer::GetTimeInMilliseconds() + 100;
-				} else if (!IsPlayer()) {
+				} else if (!IsPlayer() && !bIsSwimming) {
 					if (speedMult == 0.0f) {
 						speedMult = pow(0.9f, CTimer::GetTimeStep());
 					}
@@ -3416,7 +3424,7 @@ CPed::ProcessControl(void)
 					}
 					
 					if (!IsPlayer() && m_pMyVehicle->IsBoat()
-						&& FindPlayerPed()->m_pCurrentPhysSurface == m_pMyVehicle
+						&& FindPlayerPed()->m_pCurrentPhysSurface == m_pMyVehicle && !SmartAI::IsCrew(this)
 						&& (CharCreatedBy != MISSION_CHAR || !bIsPlayerFriend)) {
 						SetObjective(OBJECTIVE_KILL_CHAR_ON_BOAT, FindPlayerPed());
 						Say(SOUND_PED_CAR_JACKED);
@@ -8202,7 +8210,15 @@ CPed::SeekCar(void)
 		return;
 	}
 
-	if (m_objective != OBJECTIVE_ENTER_CAR_AS_PASSENGER) {
+	// the crew has its own way into helicopters, they walked round and round them
+	int heliDoor = SmartAI::HeliDoor(this, vehToSeek, dest);
+	if (heliDoor == 2) {
+		bVehEnterDoorIsBlocked = true; // or he is sent running again
+		return;
+	}
+	if (heliDoor == 1) {
+		bVehEnterDoorIsBlocked = false;
+	} else if (m_objective != OBJECTIVE_ENTER_CAR_AS_PASSENGER) {
 		if (!vehToSeek->IsBike() && m_vehDoor && m_objective != OBJECTIVE_ENTER_CAR_AS_DRIVER) {
 			if (IsRoomToBeCarJacked()) {
 				dest = GetPositionToOpenCarDoor(vehToSeek, m_vehDoor);
@@ -8271,15 +8287,15 @@ CPed::SeekCar(void)
 			return;
 		}
 	}
-	bool foundBetterPosToSeek = PossiblyFindBetterPosToSeekCar(&dest, vehToSeek);
-	if (!foundBetterPosToSeek && (SmartAI::IsCrew(this) || SmartAI::Walks(this)))
+	bool foundBetterPosToSeek = heliDoor == 0 && PossiblyFindBetterPosToSeekCar(&dest, vehToSeek);
+	if (!foundBetterPosToSeek && (heliDoor == 0 || !SmartAI::Walks(this)) && (SmartAI::IsCrew(this) || SmartAI::Walks(this)))
 		foundBetterPosToSeek = SmartAI::WalkAroundCar(this, vehToSeek, dest);
 	m_vecSeekPos = dest;
 	float distToDestSqr = (m_vecSeekPos - GetPosition()).MagnitudeSqr();
 
 	if (bIsRunning || SmartAI::IsCrew(this) ||
 		vehToSeek->pDriver && distToDestSqr > sq(2.0f) && (Abs(vehToSeek->m_vecMoveSpeed.x) > 0.01f || Abs(vehToSeek->m_vecMoveSpeed.y) > 0.01f))
-		SetMoveState(PEDMOVE_RUN);
+		SetMoveState(SmartAI::CrewSprints(this, Sqrt(distToDestSqr)) ? PEDMOVE_SPRINT : PEDMOVE_RUN);
 	else if (distToDestSqr < sq(2.0f))
 		SetMoveState(PEDMOVE_WALK);
 
@@ -8963,6 +8979,10 @@ CPed::SetWaitState(eWaitState state, void *time)
 		return;
 
 	if (m_nWaitState == WAITSTATE_RIOT && state != WAITSTATE_FALSE)
+		return;
+
+	// these two are standing there out of breath, the crew has no time for that
+	if ((state == WAITSTATE_STUCK || state == WAITSTATE_FINISH_FLEE) && SmartAI::IsCrew(this))
 		return;
 
 	if (state != m_nWaitState)

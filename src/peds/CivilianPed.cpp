@@ -239,6 +239,10 @@ CCivilianPed::ProcessControl(void)
 		return;
 
 	GetWeapon()->Update(m_audioEntityId, nil);
+#ifdef CUSTOM_SWIMMING
+	if (bIsSwimming)
+		return;
+#endif
 	switch (m_nPedState) {
 		case PED_WANDER_RANGE:
 		case PED_WANDER_PATH:
